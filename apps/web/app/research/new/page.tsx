@@ -174,7 +174,7 @@ export default function NewResearchPage() {
             <CardDescription>Choose the depth and breadth of research</CardDescription>
           </CardHeader>
           <CardContent>
-            <RadioGroup value={mode} onValueChange={setMode} disabled={isSubmitting}>
+            <RadioGroup value={mode} onValueChange={(v: string) => setMode(v as ResearchMode)} disabled={isSubmitting}>
               <div className="grid gap-4 md:grid-cols-3">
                 {researchModes.map((m) => (
                   <label
