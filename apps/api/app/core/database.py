@@ -1,3 +1,5 @@
+from collections.abc import AsyncGenerator
+
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.pool import NullPool
@@ -14,8 +16,7 @@ engine = create_async_engine(
     echo=settings.is_development,
     poolclass=NullPool if settings.is_development else None,
     pool_pre_ping=True,
-    pool_size=10,
-    max_overflow=20,
+    **({} if settings.is_development else {"pool_size": 10, "max_overflow": 20}),
 )
 
 async_session_maker = async_sessionmaker(
@@ -26,7 +27,7 @@ async_session_maker = async_sessionmaker(
 )
 
 
-async def get_db() -> AsyncSession:
+async def get_db() -> AsyncGenerator[AsyncSession, None]:
     async with async_session_maker() as session:
         try:
             yield session

@@ -1,7 +1,8 @@
 from abc import ABC, abstractmethod
-from typing import Any, Dict, Generic, Optional, TypeVar
-from pydantic import BaseModel
+from typing import Generic, TypeVar
+
 import structlog
+from pydantic import BaseModel
 
 logger = structlog.get_logger(__name__)
 
@@ -21,16 +22,16 @@ class AgentConfig(BaseModel):
 class AgentResult(BaseModel, Generic[OutputT]):
     """Result of an agent execution."""
     success: bool
-    output: Optional[OutputT] = None
-    error: Optional[str] = None
-    token_usage: Optional[Dict[str, int]] = None
+    output: OutputT | None = None
+    error: str | None = None
+    token_usage: dict[str, int] | None = None
     duration_ms: int = 0
 
 
 class BaseAgent(ABC, Generic[InputT, OutputT]):
     """Base class for all research agents."""
 
-    def __init__(self, config: Optional[AgentConfig] = None):
+    def __init__(self, config: AgentConfig | None = None):
         self.config = config or AgentConfig()
         self.logger = logger.bind(agent=self.__class__.__name__)
 
@@ -42,8 +43,8 @@ class BaseAgent(ABC, Generic[InputT, OutputT]):
     async def _call_llm(
         self,
         prompt: str,
-        system_prompt: Optional[str] = None,
-        response_model: Optional[type[OutputT]] = None,
+        system_prompt: str | None = None,
+        response_model: type[OutputT] | None = None,
     ) -> AgentResult[OutputT]:
         """Call the LLM with the given prompt."""
         # This is a placeholder - real implementation would call the model provider

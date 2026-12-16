@@ -1,6 +1,8 @@
-import type { Config } from 'tailwindcss';
+/** @type {import('tailwindcss').Config} */
+const animate = require('tailwindcss-animate');
+const typography = require('@tailwindcss/typography');
 
-const config: Config = {
+module.exports = {
   darkMode: ['class'],
   content: [
     './app/**/*.{ts,tsx}',
@@ -113,7 +115,5 @@ const config: Config = {
       },
     },
   },
-  plugins: [require('tailwindcss-animate')],
+  plugins: [animate, typography],
 };
-
-export default config;

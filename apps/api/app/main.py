@@ -1,8 +1,12 @@
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
+
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api.v1 import auth, research
+from app.api.v1 import settings as settings_router
 from app.core.config import settings
 from app.core.database import close_db, init_db
 from app.core.logging import configure_logging, get_logger
@@ -12,7 +16,7 @@ logger = get_logger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("starting_up", environment=settings.ENVIRONMENT)
     await init_db()
     yield
@@ -40,7 +44,7 @@ app.add_middleware(
 
 
 @app.middleware("http")
-async def log_requests(request: Request, call_next):
+async def log_requests(request: Request, call_next: Callable) -> Response:
     logger.info(
         "request_started",
         method=request.method,
@@ -54,11 +58,11 @@ async def log_requests(request: Request, call_next):
         url=str(request.url),
         status_code=response.status_code,
     )
-    return response
+    return response  # type: ignore[no-any-return]
 
 
 @app.exception_handler(Exception)
-async def global_exception_handler(request: Request, exc: Exception):
+async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     logger.exception(
         "unhandled_exception",
         method=request.method,
@@ -72,20 +76,17 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 
 @app.get("/api/v1/health", tags=["Health"])
-async def health_check():
+async def health_check() -> dict:
     return {"status": "healthy", "service": "research-agent-api", "version": "0.1.0"}
 
 
 @app.get("/api/v1/readiness", tags=["Health"])
-async def readiness_check():
+async def readiness_check() -> dict:
     return {"status": "ready", "service": "research-agent-api"}
 
 
-# Import and include API routers
-from app.api.v1 import research, auth, config
-
 app.include_router(auth.router, prefix="/api/v1", tags=["Authentication"])
-app.include_router(config.router, prefix="/api/v1", tags=["Configuration"])
+app.include_router(settings_router.router, prefix="/api/v1", tags=["Configuration"])
 app.include_router(research.router, prefix="/api/v1", tags=["Research"])
 
 

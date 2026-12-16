@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from app.core.config import settings
 from app.api.v1.auth import get_current_active_user
+from app.core.config import settings
 from app.models.user import User
 
 router = APIRouter()
@@ -37,7 +37,7 @@ class ServicesConfig(BaseModel):
 
 
 @router.get("/models", response_model=ModelConfig)
-async def get_model_config(current_user: User = Depends(get_current_active_user)):
+async def get_model_config(current_user: User = Depends(get_current_active_user)) -> ModelConfig:
     return ModelConfig(
         fast_model=settings.FAST_MODEL,
         strong_model=settings.STRONG_MODEL,
@@ -47,7 +47,7 @@ async def get_model_config(current_user: User = Depends(get_current_active_user)
 
 
 @router.get("/research", response_model=ResearchConfig)
-async def get_research_config(current_user: User = Depends(get_current_active_user)):
+async def get_research_config(current_user: User = Depends(get_current_active_user)) -> ResearchConfig:
     return ResearchConfig(
         max_model_calls=settings.MAX_MODEL_CALLS,
         max_input_tokens=settings.MAX_INPUT_TOKENS,
@@ -63,7 +63,7 @@ async def get_research_config(current_user: User = Depends(get_current_active_us
 
 
 @router.get("/services", response_model=ServicesConfig)
-async def get_services_config(current_user: User = Depends(get_current_active_user)):
+async def get_services_config(current_user: User = Depends(get_current_active_user)) -> ServicesConfig:
     return ServicesConfig(
         has_tavily=bool(settings.TAVILY_API_KEY),
         has_brave_search=bool(settings.BRAVE_SEARCH_API_KEY),

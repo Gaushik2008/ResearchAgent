@@ -1,25 +1,27 @@
-import asyncio
-import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+
+UTC = timezone.utc
+from typing import Any
 from uuid import UUID
 
-from langgraph.graph import StateGraph, END
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from langgraph.graph import END, StateGraph
+from langgraph.pregel import Pregel
+from langgraph.types import RunnableConfig
 from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
+from app.agents.academic_researcher import AcademicResearcherAgent, AcademicResearcherInput
+from app.agents.critic import CriticAgent, CriticInput
+from app.agents.data_researcher import DataResearcherAgent, DataResearcherInput
+from app.agents.evidence_analyst import EvidenceAnalystAgent, EvidenceAnalystInput
+from app.agents.planner import PlannerAgent, PlannerInput
+from app.agents.report_writer import ReportWriterAgent, ReportWriterInput
+from app.agents.source_verifier import SourceVerifierAgent, SourceVerifierInput
+from app.agents.supervisor import SupervisorAgent, SupervisorInput
+from app.agents.web_researcher import WebResearcherAgent, WebResearcherInput
 from app.core.logging import get_logger
-from app.models.research import ResearchRun, ResearchStatus, ResearchTask, TraceEvent
-from app.agents.supervisor import SupervisorAgent
-from app.agents.planner import PlannerAgent
-from app.agents.web_researcher import WebResearcherAgent
-from app.agents.academic_researcher import AcademicResearcherAgent
-from app.agents.data_researcher import DataResearcherAgent
-from app.agents.source_verifier import SourceVerifierAgent
-from app.agents.evidence_analyst import EvidenceAnalystAgent
-from app.agents.report_writer import ReportWriterAgent
-from app.agents.critic import CriticAgent
+from app.models.research import ResearchRun, ResearchStatus
 
 logger = get_logger(__name__)
 
@@ -29,22 +31,22 @@ class ResearchState(BaseModel):
     run_id: UUID
     question: str
     mode: str
-    config: Dict[str, Any]
-    plan: Optional[Dict[str, Any]] = None
-    tasks: List[Dict[str, Any]] = Field(default_factory=list)
+    config: dict[str, Any]
+    plan: dict[str, Any] | None = None
+    tasks: list[dict[str, Any]] = Field(default_factory=list)
     current_stage: str = "planning"
     progress: float = 0.0
-    budget_usage: Dict[str, Any] = Field(default_factory=dict)
-    sources: List[Dict[str, Any]] = Field(default_factory=list)
-    evidence: List[Dict[str, Any]] = Field(default_factory=list)
-    claims: List[Dict[str, Any]] = Field(default_factory=list)
-    report: Optional[Dict[str, Any]] = None
-    evaluation: Optional[Dict[str, Any]] = None
-    error: Optional[str] = None
+    budget_usage: dict[str, Any] = Field(default_factory=dict)
+    sources: list[dict[str, Any]] = Field(default_factory=list)
+    evidence: list[dict[str, Any]] = Field(default_factory=list)
+    claims: list[dict[str, Any]] = Field(default_factory=list)
+    report: dict[str, Any] | None = None
+    evaluation: dict[str, Any] | None = None
+    error: str | None = None
     revision_count: int = 0
 
 
-async def run_research_workflow(run_id: str, db) -> None:
+async def run_research_workflow(run_id: str, db: AsyncSession) -> None:
     """Run the complete research workflow using LangGraph."""
     run_uuid = UUID(run_id)
 
@@ -71,7 +73,8 @@ async def run_research_workflow(run_id: str, db) -> None:
 
     # Run the workflow
     try:
-        async for event in workflow.astream(initial_state.model_dump(), config={"run_id": run_id}):
+        config = RunnableConfig(configurable={"run_id": run_id})
+        async for event in workflow.astream(initial_state.model_dump(), config=config):
             # Process each step and update database
             await process_workflow_event(run_uuid, event, db)
 
@@ -80,12 +83,12 @@ async def run_research_workflow(run_id: str, db) -> None:
         # Update run with error
         run.status = ResearchStatus.FAILED
         run.error = str(e)
-        run.completed_at = datetime.now(timezone.utc)
+        run.completed_at = datetime.now(UTC)
         await db.commit()
         raise
 
 
-def build_research_workflow() -> StateGraph:
+def build_research_workflow() -> Pregel:
     """Build the LangGraph workflow for research."""
     workflow = StateGraph(ResearchState)
 
@@ -149,11 +152,11 @@ async def planner_node(state: ResearchState) -> ResearchState:
     logger.info("Executing planner agent", run_id=str(state.run_id))
 
     planner = PlannerAgent()
-    plan = await planner.execute(
+    plan = await planner.execute(PlannerInput(
         question=state.question,
         mode=state.mode,
         config=state.config,
-    )
+    ))
 
     state.plan = plan.model_dump()
     state.current_stage = "planning"
@@ -170,17 +173,20 @@ async def supervisor_node(state: ResearchState) -> ResearchState:
     logger.info("Executing supervisor agent", run_id=str(state.run_id))
 
     supervisor = SupervisorAgent()
-    decision = await supervisor.execute(
-        state=state,
+    result = await supervisor.execute(SupervisorInput(
+        state=state.model_dump(),
         plan=state.plan,
         completed_tasks=[t for t in state.tasks if t.get("status") == "completed"],
-    )
+    ))
+    decision = result.output
+    if decision is None:
+        raise RuntimeError("Supervisor agent returned no output")
 
     state.current_stage = decision.next_stage
     state.progress = decision.progress
 
     # Store the routing decision for conditional edges
-    state.__dict__["_routing"] = decision
+    state.__dict__["routing"] = decision
 
     return state
 
@@ -190,13 +196,16 @@ async def web_researcher_node(state: ResearchState) -> ResearchState:
     logger.info("Executing web researcher agent", run_id=str(state.run_id))
 
     researcher = WebResearcherAgent()
-    results = await researcher.execute(
+    result = await researcher.execute(WebResearcherInput(
         tasks=[t for t in state.tasks if t.get("agent_type") == "web_researcher" and t.get("status") == "pending"],
         config=state.config,
-    )
+    ))
+    output = result.output
+    if output is None:
+        raise RuntimeError("Web researcher agent returned no output")
 
-    state.sources.extend(results.get("sources", []))
-    state.tasks = results.get("tasks", state.tasks)
+    state.sources.extend(output.sources)
+    state.tasks = output.tasks
 
     return state
 
@@ -206,13 +215,16 @@ async def academic_researcher_node(state: ResearchState) -> ResearchState:
     logger.info("Executing academic researcher agent", run_id=str(state.run_id))
 
     researcher = AcademicResearcherAgent()
-    results = await researcher.execute(
+    result = await researcher.execute(AcademicResearcherInput(
         tasks=[t for t in state.tasks if t.get("agent_type") == "academic_researcher" and t.get("status") == "pending"],
         config=state.config,
-    )
+    ))
+    output = result.output
+    if output is None:
+        raise RuntimeError("Academic researcher agent returned no output")
 
-    state.sources.extend(results.get("sources", []))
-    state.tasks = results.get("tasks", state.tasks)
+    state.sources.extend(output.sources)
+    state.tasks = output.tasks
 
     return state
 
@@ -222,13 +234,16 @@ async def data_researcher_node(state: ResearchState) -> ResearchState:
     logger.info("Executing data researcher agent", run_id=str(state.run_id))
 
     researcher = DataResearcherAgent()
-    results = await researcher.execute(
+    result = await researcher.execute(DataResearcherInput(
         tasks=[t for t in state.tasks if t.get("agent_type") == "data_researcher" and t.get("status") == "pending"],
         config=state.config,
-    )
+    ))
+    output = result.output
+    if output is None:
+        raise RuntimeError("Data researcher agent returned no output")
 
-    state.sources.extend(results.get("sources", []))
-    state.tasks = results.get("tasks", state.tasks)
+    state.sources.extend(output.sources)
+    state.tasks = output.tasks
 
     return state
 
@@ -238,13 +253,16 @@ async def source_verifier_node(state: ResearchState) -> ResearchState:
     logger.info("Executing source verifier agent", run_id=str(state.run_id))
 
     verifier = SourceVerifierAgent()
-    results = await verifier.execute(
+    result = await verifier.execute(SourceVerifierInput(
         sources=state.sources,
         config=state.config,
-    )
+    ))
+    output = result.output
+    if output is None:
+        raise RuntimeError("Source verifier agent returned no output")
 
-    state.sources = results.get("sources", state.sources)
-    state.evidence.extend(results.get("evidence", []))
+    state.sources = output.sources
+    state.evidence.extend(output.evidence)
 
     return state
 
@@ -254,14 +272,17 @@ async def evidence_analyst_node(state: ResearchState) -> ResearchState:
     logger.info("Executing evidence analyst agent", run_id=str(state.run_id))
 
     analyst = EvidenceAnalystAgent()
-    results = await analyst.execute(
+    result = await analyst.execute(EvidenceAnalystInput(
         evidence=state.evidence,
         sources=state.sources,
         config=state.config,
-    )
+    ))
+    output = result.output
+    if output is None:
+        raise RuntimeError("Evidence analyst agent returned no output")
 
-    state.evidence = results.get("evidence", state.evidence)
-    state.claims.extend(results.get("claims", []))
+    state.evidence = output.evidence
+    state.claims.extend(output.claims)
 
     return state
 
@@ -271,16 +292,19 @@ async def report_writer_node(state: ResearchState) -> ResearchState:
     logger.info("Executing report writer agent", run_id=str(state.run_id))
 
     writer = ReportWriterAgent()
-    report = await writer.execute(
+    result = await writer.execute(ReportWriterInput(
         question=state.question,
         plan=state.plan,
         claims=state.claims,
         evidence=state.evidence,
         sources=state.sources,
         config=state.config,
-    )
+    ))
+    output = result.output
+    if output is None:
+        raise RuntimeError("Report writer agent returned no output")
 
-    state.report = report.model_dump()
+    state.report = output.model_dump()
     state.current_stage = "writing"
     state.progress = 0.9
 
@@ -292,7 +316,7 @@ async def critic_node(state: ResearchState) -> ResearchState:
     logger.info("Executing critic agent", run_id=str(state.run_id))
 
     critic = CriticAgent()
-    evaluation = await critic.execute(
+    result = await critic.execute(CriticInput(
         question=state.question,
         plan=state.plan,
         report=state.report,
@@ -300,14 +324,17 @@ async def critic_node(state: ResearchState) -> ResearchState:
         evidence=state.evidence,
         sources=state.sources,
         config=state.config,
-    )
+    ))
+    output = result.output
+    if output is None:
+        raise RuntimeError("Critic agent returned no output")
 
-    state.evaluation = evaluation.model_dump()
+    state.evaluation = output.model_dump()
     state.current_stage = "evaluating"
     state.progress = 0.95
 
     # Store evaluation for routing
-    state.__dict__["_evaluation"] = evaluation
+    state.__dict__["evaluation"] = output
 
     return state
 
@@ -327,26 +354,23 @@ async def revise_node(state: ResearchState) -> ResearchState:
 
 def route_research_tasks(state: ResearchState) -> str:
     """Route to the next research task based on supervisor decision."""
-    routing = state.__dict__.get("_routing")
-    if routing:
+    from app.agents.supervisor import SupervisorDecision
+    routing: SupervisorDecision | None = state.__dict__.get("routing")
+    if routing is not None:
         return routing.next_agent
     return "end"
 
 
 def route_after_critic(state: ResearchState) -> str:
     """Route after critic evaluation."""
-    evaluation = state.__dict__.get("_evaluation")
+    evaluation = state.__dict__.get("evaluation")
     if evaluation and evaluation.needs_revision and state.revision_count < state.config.get("max_report_revisions", 2):
         return "revise"
     return "complete"
 
 
-async def process_workflow_event(run_uuid: UUID, event: Dict[str, Any], db) -> None:
+async def process_workflow_event(run_uuid: UUID, event: dict[str, Any], db: AsyncSession) -> None:
     """Process a workflow event and update the database."""
     # This would update the research run with progress, stage, etc.
     # Implementation depends on the event structure from LangGraph
     pass
-
-
-# Import select for database queries
-from sqlalchemy import select

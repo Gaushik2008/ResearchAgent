@@ -1,23 +1,15 @@
-from app.models.user import User
 from app.models.research import (
+    ResearchCheckpoint,
     ResearchRun,
-    ResearchTask,
-    TaskDependency,
-    Source,
-    Evidence,
-    Claim,
-    TraceEvent,
     ResearchStatus,
+    ResearchTask,
 )
+from app.models.user import User
 
 __all__ = [
     "User",
     "ResearchRun",
     "ResearchTask",
-    "TaskDependency",
-    "Source",
-    "Evidence",
-    "Claim",
-    "TraceEvent",
+    "ResearchCheckpoint",
     "ResearchStatus",
 ]

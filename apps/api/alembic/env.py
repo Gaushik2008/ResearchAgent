@@ -13,7 +13,6 @@ sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from app.core.config import settings
 from app.core.database import Base
-from app.models import User, ResearchRun, ResearchTask, TaskDependency, Source, Evidence, Claim, TraceEvent
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

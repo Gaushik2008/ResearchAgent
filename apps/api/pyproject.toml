@@ -3,7 +3,7 @@ name = "research-agent-api"
 version = "0.1.0"
 description = "ResearchAgent API - Autonomous Multi-Agent Research Platform"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.109.0",
     "uvicorn[standard]>=0.27.0",
@@ -38,7 +38,7 @@ dependencies = [
     "flower>=2.0.0",
     "tavily-python>=0.3.0",
     "arxiv>=2.1.0",
-    "openalex-api>=0.1.0",
+    # "openalex>=0.1.0",  # Not available on PyPI
     "crossref-commons>=0.0.7",
     "beautifulsoup4>=4.12.0",
     "lxml>=5.0.0",
@@ -68,29 +68,16 @@ dev = [
 requires = ["setuptools>=68.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+exclude = ["alembic*"]
+
 [tool.ruff]
 line-length = 100
-target-version = "py312"
-select = [
-    "E",   # pycodestyle errors
-    "W",   # pycodestyle warnings
-    "F",   # pyflakes
-    "I",   # isort
-    "N",   # pep8-naming
-    "UP",  # pyupgrade
-    "B",   # flake8-bugbear
-    "C4",  # flake8-comprehensions
-    "T20", # flake8-print
-]
-ignore = [
-    "E501",  # line too long (handled by formatter)
-    "B008",  # function calls in default arguments
-]
-per-file-ignores = {
-    "tests/*": ["S101", "T201"],
-    "alembic/*": ["T201"],
-}
-format = "black"
+target-version = "py310"
+select = ["E", "W", "F", "I", "N", "UP", "B", "C4", "T20"]
+ignore = ["E501", "B008", "UP017", "E402"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -98,7 +85,7 @@ indent-style = "space"
 skip-magic-trailing-comma = true
 
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.10"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
@@ -108,6 +95,8 @@ no_implicit_optional = true
 strict_optional = true
 show_error_codes = true
 pretty = true
+explicit_package_bases = true
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

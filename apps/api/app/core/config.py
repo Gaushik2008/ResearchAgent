@@ -1,5 +1,5 @@
 from functools import lru_cache
-from typing import Optional
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -17,13 +17,13 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "DEBUG"
     API_HOST: str = "0.0.0.0"
     API_PORT: int = 8000
-    SECRET_KEY: str = Field(..., min_length=32)
+    SECRET_KEY: str = Field(default="dev-secret-key-for-local-development-only-32chars", min_length=32)
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
     # Database
-    DATABASE_URL: str = Field(..., description="PostgreSQL async connection string")
+    DATABASE_URL: str = Field(default="postgresql+asyncpg://postgres:postgres@localhost:5432/research_agent", description="PostgreSQL async connection string")
 
     # Redis
     REDIS_URL: str = "redis://localhost:6379/0"
@@ -35,11 +35,11 @@ class Settings(BaseSettings):
     STRONG_MODEL: str = "nvidia/nemotron-3-ultra-550b-a55b"
 
     # Research Services
-    TAVILY_API_KEY: Optional[str] = None
-    BRAVE_SEARCH_API_KEY: Optional[str] = None
-    ARXIV_API_KEY: Optional[str] = None
-    OPENALEX_API_KEY: Optional[str] = None
-    CROSSREF_API_KEY: Optional[str] = None
+    TAVILY_API_KEY: str | None = None
+    BRAVE_SEARCH_API_KEY: str | None = None
+    ARXIV_API_KEY: str | None = None
+    OPENALEX_API_KEY: str | None = None
+    CROSSREF_API_KEY: str | None = None
 
     # Budget Limits
     MAX_MODEL_CALLS: int = 100
@@ -69,10 +69,10 @@ class Settings(BaseSettings):
     NEXT_PUBLIC_APP_URL: str = "http://localhost:3000"
 
     # Email (optional)
-    SMTP_HOST: Optional[str] = None
+    SMTP_HOST: str | None = None
     SMTP_PORT: int = 587
-    SMTP_USER: Optional[str] = None
-    SMTP_PASSWORD: Optional[str] = None
+    SMTP_USER: str | None = None
+    SMTP_PASSWORD: str | None = None
     EMAIL_FROM: str = "noreply@researchforge.ai"
 
     @property

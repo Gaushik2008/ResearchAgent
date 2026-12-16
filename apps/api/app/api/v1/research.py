@@ -1,17 +1,17 @@
-from datetime import datetime, timezone
-from typing import Optional
-from uuid import UUID, uuid4
+from collections.abc import AsyncGenerator
+from datetime import datetime
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select, desc
+from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.config import settings
+from app.api.v1.auth import get_current_active_user
 from app.core.database import get_db
 from app.core.logging import get_logger
-from app.api.v1.auth import get_current_active_user
 from app.models.research import ResearchRun, ResearchStatus
 from app.models.user import User
 from app.workers.research_tasks import start_research_task
@@ -21,259 +21,370 @@ logger = get_logger(__name__)
 router = APIRouter()
 
 
-class ResearchRequest(BaseModel):
-    question: str = Field(..., min_length=10, max_length=2000, description="The research question")
+class ResearchCreate(BaseModel):
+    question: str = Field(..., min_length=1, max_length=5000)
     mode: str = Field(default="standard", pattern="^(quick|standard|deep)$")
-    max_sources: Optional[int] = Field(default=None, ge=1, le=100)
-    max_time_seconds: Optional[int] = Field(default=None, ge=60, le=7200)
+    config: dict = Field(default_factory=dict)
 
 
-class ResearchRunResponse(BaseModel):
-    id: UUID
+class ResearchResponse(BaseModel):
+    id: str
     question: str
     mode: str
     status: str
+    progress: float
+    current_stage: str
+    config: dict
     created_at: datetime
-    updated_at: datetime
-    completed_at: Optional[datetime] = None
-    progress: float = 0.0
-    current_stage: Optional[str] = None
-
-    class Config:
-        from_attributes = True
+    started_at: datetime | None
+    completed_at: datetime | None
 
 
-class ResearchRunDetail(ResearchRunResponse):
-    plan: Optional[dict] = None
-    budget_usage: Optional[dict] = None
-    error: Optional[str] = None
+class ResearchDetailResponse(ResearchResponse):
+    report: dict | None = None
+    evaluation: dict | None = None
+    error: str | None = None
 
 
-class ResearchListResponse(BaseModel):
-    runs: list[ResearchRunResponse]
-    total: int
-    page: int
-    page_size: int
+# --- New Response Models for Innovation Features (Sections 15-19) ---
+
+class EvidenceGraphResponse(BaseModel):
+    nodes: dict[str, dict] = Field(default_factory=dict)
+    edges: list[dict] = Field(default_factory=list)
 
 
-@router.post("/research", response_model=ResearchRunResponse, status_code=status.HTTP_202_ACCEPTED)
+class SubquestionCoverageResponse(BaseModel):
+    subquestion_id: str
+    question: str
+    status: str
+    assigned_agents: list[str] = Field(default_factory=list)
+    sources_collected: int = 0
+    supporting_evidence_count: int = 0
+    contradicting_evidence_count: int = 0
+    unanswered_aspects: list[str] = Field(default_factory=list)
+    coverage_score: float = 0.0
+    limitations: list[str] = Field(default_factory=list)
+
+
+class ResearchCoverageResponse(BaseModel):
+    subquestions: list[SubquestionCoverageResponse] = Field(default_factory=list)
+    overall_coverage: float = 0.0
+    evidence_gaps: list[str] = Field(default_factory=list)
+    unanswered_questions: list[str] = Field(default_factory=list)
+
+
+class ContradictionAnalysisResponse(BaseModel):
+    contradiction_id: str
+    description: str
+    claim_ids: list[str]
+    evidence_ids: list[str]
+    severity: str
+    contradiction_type: str
+    explanation: str
+    resolution: str | None = None
+    unresolved_reason: str | None = None
+
+
+class ContradictionEngineResponse(BaseModel):
+    contradictions: list[ContradictionAnalysisResponse] = Field(default_factory=list)
+
+
+class ReproducibilityManifestResponse(BaseModel):
+    run_id: str
+    question: str
+    mode: str
+    plan: dict | None = None
+    search_queries: list[str] = Field(default_factory=list)
+    model_identifier: str
+    prompt_versions: dict = Field(default_factory=dict)
+    source_ids: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    claim_ids: list[str] = Field(default_factory=list)
+    evaluation_criteria: dict = Field(default_factory=dict)
+    budget_config: dict = Field(default_factory=dict)
+    actual_resource_usage: dict = Field(default_factory=dict)
+    report_version: int = 0
+    known_limitations: list[str] = Field(default_factory=list)
+    generated_at: str
+
+
+async def stream_research_events(run_id: str, db: AsyncSession) -> AsyncGenerator[str, None]:
+    """Stream research events via SSE."""
+    # This would be implemented with a proper event store
+    # For now, we'll poll the database
+    import asyncio
+    import json
+
+    last_progress = -1.0
+    while True:
+        result = await db.execute(
+            select(ResearchRun).where(ResearchRun.id == UUID(run_id))
+        )
+        run = result.scalar_one_or_none()
+        if not run:
+            yield f"data: {json.dumps({'error': 'Run not found'})}\n\n"
+            break
+
+        if run.progress != last_progress:
+            data = {
+                "run_id": str(run.id),
+                "status": run.status.value,
+                "progress": run.progress,
+                "stage": run.current_stage,
+                "updated_at": run.updated_at.isoformat() if run.updated_at else None,
+            }
+            yield f"data: {json.dumps(data)}\n\n"
+            last_progress = run.progress
+
+        if run.status in (ResearchStatus.COMPLETED, ResearchStatus.FAILED):
+            break
+
+        await asyncio.sleep(1)
+
+
+@router.post("", response_model=ResearchResponse, status_code=status.HTTP_201_CREATED)
 async def create_research(
-    request: ResearchRequest,
+    research: ResearchCreate,
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
-):
+) -> ResearchResponse:
     run = ResearchRun(
-        id=uuid4(),
-        user_id=current_user.id,
-        question=request.question,
-        mode=request.mode,
+        owner_id=current_user.id,
+        question=research.question,
+        mode=research.mode,
+        config=research.config,
         status=ResearchStatus.CREATED,
-        config={
-            "max_sources": request.max_sources or settings.MAX_SOURCES,
-            "max_time_seconds": request.max_time_seconds or settings.MAX_EXECUTION_TIME_SECONDS,
-        },
     )
     db.add(run)
     await db.commit()
     await db.refresh(run)
 
-    logger.info("research_created", run_id=str(run.id), user_id=current_user.id, mode=request.mode)
-
-    # Start the research task asynchronously
+    # Start background task
     start_research_task.delay(str(run.id))
 
-    return run
+    return ResearchResponse(
+        id=str(run.id),
+        question=run.question,
+        mode=run.mode,
+        status=run.status.value,
+        progress=run.progress,
+        current_stage=run.current_stage,
+        config=run.config,
+        created_at=run.created_at,
+        started_at=run.started_at,
+        completed_at=run.completed_at,
+    )
 
 
-@router.get("/research", response_model=ResearchListResponse)
+@router.get("", response_model=list[ResearchResponse])
 async def list_research(
-    page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
-    status_filter: Optional[str] = Query(None, alias="status"),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
+    status: str | None = Query(None),
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
-):
-    query = select(ResearchRun).where(ResearchRun.user_id == current_user.id)
+) -> list[ResearchResponse]:
+    query = select(ResearchRun).where(ResearchRun.owner_id == current_user.id).order_by(desc(ResearchRun.created_at))
+    if status:
+        query = query.where(ResearchRun.status == ResearchStatus(status))
 
-    if status_filter:
-        try:
-            status_enum = ResearchStatus(status_filter)
-            query = query.where(ResearchRun.status == status_enum)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid status filter")
-
-    query = query.order_by(desc(ResearchRun.created_at))
-
-    # Get total count
-    count_query = select(ResearchRun).where(ResearchRun.user_id == current_user.id)
-    if status_filter:
-        count_query = count_query.where(ResearchRun.status == status_enum)
-    total_result = await db.execute(count_query)
-    total = len(total_result.scalars().all())
-
-    # Apply pagination
-    query = query.offset((page - 1) * page_size).limit(page_size)
-    result = await db.execute(query)
+    result = await db.execute(query.offset(skip).limit(limit))
     runs = result.scalars().all()
 
-    return ResearchListResponse(
-        runs=[ResearchRunResponse.model_validate(r) for r in runs],
-        total=total,
-        page=page,
-        page_size=page_size,
-    )
+    return [
+        ResearchResponse(
+            id=str(r.id),
+            question=r.question,
+            mode=r.mode,
+            status=r.status.value,
+            progress=r.progress,
+            current_stage=r.current_stage,
+            config=r.config,
+            created_at=r.created_at,
+            started_at=r.started_at,
+            completed_at=r.completed_at,
+        )
+        for r in runs
+    ]
 
 
-@router.get("/research/{run_id}", response_model=ResearchRunDetail)
+@router.get("/{run_id}", response_model=ResearchDetailResponse)
 async def get_research(
-    run_id: UUID,
+    run_id: str,
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
-):
+) -> ResearchDetailResponse:
     result = await db.execute(
         select(ResearchRun)
-        .options(selectinload(ResearchRun.plan))
-        .where(ResearchRun.id == run_id, ResearchRun.user_id == current_user.id)
+        .where(ResearchRun.id == UUID(run_id))
+        .where(ResearchRun.owner_id == current_user.id)
+        .options(selectinload(ResearchRun.tasks))
     )
     run = result.scalar_one_or_none()
-
     if not run:
         raise HTTPException(status_code=404, detail="Research run not found")
 
-    return ResearchRunDetail.model_validate(run)
+    return ResearchDetailResponse(
+        id=str(run.id),
+        question=run.question,
+        mode=run.mode,
+        status=run.status.value,
+        progress=run.progress,
+        current_stage=run.current_stage,
+        config=run.config,
+        created_at=run.created_at,
+        started_at=run.started_at,
+        completed_at=run.completed_at,
+        report=run.source_metadata.get("report"),
+        evaluation=run.source_metadata.get("evaluation"),
+        error=run.error,
+    )
 
 
-@router.post("/research/{run_id}/cancel", response_model=ResearchRunResponse)
-async def cancel_research(
-    run_id: UUID,
+@router.get("/{run_id}/stream")
+async def stream_research(
+    run_id: str,
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
-):
+) -> StreamingResponse:
+    # Verify ownership
     result = await db.execute(
-        select(ResearchRun).where(ResearchRun.id == run_id, ResearchRun.user_id == current_user.id)
+        select(ResearchRun).where(ResearchRun.id == UUID(run_id), ResearchRun.owner_id == current_user.id)
     )
-    run = result.scalar_one_or_none()
-
-    if not run:
+    if not result.scalar_one_or_none():
         raise HTTPException(status_code=404, detail="Research run not found")
-
-    if run.status not in [ResearchStatus.CREATED, ResearchStatus.PLANNING, ResearchStatus.RESEARCHING]:
-        raise HTTPException(status_code=400, detail=f"Cannot cancel research in status: {run.status}")
-
-    run.status = ResearchStatus.CANCELLED
-    run.completed_at = datetime.now(timezone.utc)
-    await db.commit()
-    await db.refresh(run)
-
-    logger.info("research_cancelled", run_id=str(run.id))
-    return ResearchRunResponse.model_validate(run)
-
-
-@router.post("/research/{run_id}/resume", response_model=ResearchRunResponse)
-async def resume_research(
-    run_id: UUID,
-    current_user: User = Depends(get_current_active_user),
-    db: AsyncSession = Depends(get_db),
-):
-    result = await db.execute(
-        select(ResearchRun).where(ResearchRun.id == run_id, ResearchRun.user_id == current_user.id)
-    )
-    run = result.scalar_one_or_none()
-
-    if not run:
-        raise HTTPException(status_code=404, detail="Research run not found")
-
-    if run.status not in [ResearchStatus.FAILED, ResearchStatus.INTERRUPTED, ResearchStatus.BUDGET_EXHAUSTED]:
-        raise HTTPException(status_code=400, detail=f"Cannot resume research in status: {run.status}")
-
-    run.status = ResearchStatus.CREATED
-    run.error = None
-    await db.commit()
-    await db.refresh(run)
-
-    start_research_task.delay(str(run.id))
-
-    logger.info("research_resumed", run_id=str(run.id))
-    return ResearchRunResponse.model_validate(run)
-
-
-@router.get("/research/{run_id}/events")
-async def stream_research_events(
-    run_id: UUID,
-    current_user: User = Depends(get_current_active_user),
-    db: AsyncSession = Depends(get_db),
-    last_event_id: Optional[str] = Query(None),
-):
-    result = await db.execute(
-        select(ResearchRun).where(ResearchRun.id == run_id, ResearchRun.user_id == current_user.id)
-    )
-    run = result.scalar_one_or_none()
-
-    if not run:
-        raise HTTPException(status_code=404, detail="Research run not found")
-
-    async def event_generator():
-        # This is a placeholder - real implementation would stream from Redis/event store
-        yield f"data: {{\"type\": \"connected\", \"run_id\": \"{run_id}\"}}\n\n"
 
     return StreamingResponse(
-        event_generator(),
+        stream_research_events(run_id, db),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
         },
     )
 
 
-@router.get("/research/{run_id}/report")
-async def get_research_report(
-    run_id: UUID,
+@router.delete("/{run_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_research(
+    run_id: str,
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
-):
+) -> None:
     result = await db.execute(
-        select(ResearchRun).where(ResearchRun.id == run_id, ResearchRun.user_id == current_user.id)
+        select(ResearchRun).where(ResearchRun.id == UUID(run_id), ResearchRun.owner_id == current_user.id)
     )
     run = result.scalar_one_or_none()
-
     if not run:
         raise HTTPException(status_code=404, detail="Research run not found")
 
-    if run.status != ResearchStatus.COMPLETED:
-        raise HTTPException(status_code=400, detail="Research not completed")
-
-    if not run.report:
-        raise HTTPException(status_code=404, detail="Report not available")
-
-    return run.report
+    await db.delete(run)
+    await db.commit()
 
 
-@router.get("/research/{run_id}/export/{format}")
-async def export_research(
-    run_id: UUID,
-    format: str,
+# --- Innovation Feature Endpoints (Sections 15-19) ---
+
+@router.get("/{run_id}/evidence-graph", response_model=EvidenceGraphResponse)
+async def get_evidence_graph(
+    run_id: str,
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
-):
+) -> EvidenceGraphResponse:
+    """Get the Evidence Intelligence Graph (Section 15).
+
+    Returns nodes (sources, evidence, claims, findings, report sections) and edges
+    representing relationships: supports, contradicts, related_to, derived_from, cites.
+    """
     result = await db.execute(
-        select(ResearchRun).where(ResearchRun.id == run_id, ResearchRun.user_id == current_user.id)
+        select(ResearchRun).where(ResearchRun.id == UUID(run_id), ResearchRun.owner_id == current_user.id)
     )
     run = result.scalar_one_or_none()
-
     if not run:
         raise HTTPException(status_code=404, detail="Research run not found")
 
-    if run.status != ResearchStatus.COMPLETED:
-        raise HTTPException(status_code=400, detail="Research not completed")
+    evidence_graph = run.source_metadata.get("evidence_graph", {})
+    return EvidenceGraphResponse(
+        nodes=evidence_graph.get("nodes", {}),
+        edges=evidence_graph.get("edges", []),
+    )
 
-    if not run.report:
-        raise HTTPException(status_code=404, detail="Report not available")
 
-    if format not in ["markdown", "json", "pdf"]:
-        raise HTTPException(status_code=400, detail="Invalid format")
+@router.get("/{run_id}/coverage-map", response_model=ResearchCoverageResponse)
+async def get_coverage_map(
+    run_id: str,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> ResearchCoverageResponse:
+    """Get the Research Coverage Map (Section 16).
 
-    # Return the report in requested format
-    # Real implementation would generate the export
-    return {"format": format, "content": run.report}
+    Returns per-subquestion coverage status, sources collected, evidence counts,
+    coverage scores, identified gaps, and unanswered questions.
+    """
+    result = await db.execute(
+        select(ResearchRun).where(ResearchRun.id == UUID(run_id), ResearchRun.owner_id == current_user.id)
+    )
+    run = result.scalar_one_or_none()
+    if not run:
+        raise HTTPException(status_code=404, detail="Research run not found")
+
+    coverage_map = run.source_metadata.get("coverage_map", {})
+    subquestions = []
+    for sq in coverage_map.get("subquestions", []):
+        subquestions.append(SubquestionCoverageResponse(**sq))
+
+    return ResearchCoverageResponse(
+        subquestions=subquestions,
+        overall_coverage=coverage_map.get("overall_coverage", 0.0),
+        evidence_gaps=coverage_map.get("evidence_gaps", []),
+        unanswered_questions=coverage_map.get("unanswered_questions", []),
+    )
+
+
+@router.get("/{run_id}/contradictions", response_model=ContradictionEngineResponse)
+async def get_contradictions(
+    run_id: str,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> ContradictionEngineResponse:
+    """Get the Contradiction Intelligence Engine analysis (Section 17).
+
+    Returns all detected contradictions classified by type:
+    methodological, dataset, population, temporal, definitional, unit, assumption, genuine.
+    Includes severity, explanation, resolution, and unresolved reasons.
+    """
+    result = await db.execute(
+        select(ResearchRun).where(ResearchRun.id == UUID(run_id), ResearchRun.owner_id == current_user.id)
+    )
+    run = result.scalar_one_or_none()
+    if not run:
+        raise HTTPException(status_code=404, detail="Research run not found")
+
+    contradiction_engine = run.source_metadata.get("contradiction_engine", {})
+    contradictions = []
+    for c in contradiction_engine.get("contradictions", []):
+        contradictions.append(ContradictionAnalysisResponse(**c))
+
+    return ContradictionEngineResponse(contradictions=contradictions)
+
+
+@router.get("/{run_id}/reproducibility-manifest", response_model=ReproducibilityManifestResponse)
+async def get_reproducibility_manifest(
+    run_id: str,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> ReproducibilityManifestResponse:
+    """Get the Research Reproducibility Manifest (Section 19).
+
+    Returns complete execution trace for full reproducibility:
+    run_id, question, plan, search_queries, model_identifier, prompt_versions,
+    source_ids, evidence_ids, claim_ids, evaluation_criteria, budget_config,
+    actual_resource_usage, report_version, known_limitations.
+    """
+    result = await db.execute(
+        select(ResearchRun).where(ResearchRun.id == UUID(run_id), ResearchRun.owner_id == current_user.id)
+    )
+    run = result.scalar_one_or_none()
+    if not run:
+        raise HTTPException(status_code=404, detail="Research run not found")
+
+    manifest = run.source_metadata.get("reproducibility_manifest", {})
+    return ReproducibilityManifestResponse(**manifest)
