@@ -19,7 +19,7 @@ from app.agents.report_writer import ReportWriterAgent, ReportWriterInput
 from app.agents.source_verifier import SourceVerifierAgent, SourceVerifierInput
 from app.agents.web_researcher import WebResearcherAgent, WebResearcherInput
 from app.core.logging import get_logger
-from app.models.research import ResearchRun, ResearchStatus
+from app.models.research import ResearchRun, ResearchStatus, TraceEvent
 from app.workflows.plan_validator import build_execution_order, validate_research_plan
 from app.workflows.reducers import (
     apply_agent_error,
@@ -27,12 +27,12 @@ from app.workflows.reducers import (
     compute_progress,
 )
 from app.workflows.state import (
+    ContradictionAnalysis,
     ResearchState,
     TaskRecord,
     TaskStatus,
     WorkflowStage,
     create_initial_state,
-    ContradictionAnalysis,
 )
 from app.workflows.supervisor import supervisor_node
 
@@ -747,10 +747,45 @@ async def finalize_node(state: ResearchState) -> ResearchState:
     return state
 
 
+async def emit_trace_event(
+    db: AsyncSession,
+    run_id: UUID,
+    event_type: str,
+    status: str,
+    agent_id: str | None = None,
+    task_id: UUID | None = None,
+    duration_ms: int | None = None,
+    model: str | None = None,
+    tool_name: str | None = None,
+    token_usage: dict | None = None,
+    retry_count: int = 0,
+    error_category: str | None = None,
+    payload: dict | None = None,
+) -> None:
+    """Emit a trace event for observability and SSE streaming."""
+    trace_event = TraceEvent(
+        run_id=run_id,
+        task_id=task_id,
+        agent_id=agent_id,
+        event_type=event_type,
+        timestamp=datetime.now(UTC),
+        duration_ms=duration_ms,
+        status=status,
+        model=model,
+        tool_name=tool_name,
+        token_usage=token_usage,
+        retry_count=retry_count,
+        error_category=error_category,
+        payload=payload,
+    )
+    db.add(trace_event)
+    await db.commit()
+
+
 async def process_workflow_event(run_uuid: UUID, event: dict[str, Any], db: AsyncSession) -> None:
     """Process a workflow event and update the database."""
     # Extract the state from the event
-    for _node_name, node_state in event.items():
+    for node_name, node_state in event.items():
         if not isinstance(node_state, dict):
             continue
 
@@ -797,5 +832,100 @@ async def process_workflow_event(run_uuid: UUID, event: dict[str, Any], db: Asyn
         budget = node_state.get("budget")
         if budget:
             run.config["budget_usage"] = budget
+
+        # Emit trace event for this node
+        task_id = node_state.get("current_task_id")
+        if isinstance(task_id, str):
+            try:
+                task_id = UUID(task_id)
+            except Exception:
+                task_id = None
+
+        # Determine event type based on node
+        event_type_map = {
+            "planner": "plan.completed",
+            "web_researcher": "agent.web_researcher.completed",
+            "academic_researcher": "agent.academic_researcher.completed",
+            "data_researcher": "agent.data_researcher.completed",
+            "source_verifier": "verification.completed",
+            "evidence_analyst": "analysis.completed",
+            "report_writer": "report.drafted",
+            "critic": "evaluation.completed",
+            "revise": "revision.started",
+            "finalize": "run.completed",
+            "initialize": "run.started",
+            "validate_plan": "plan.validated",
+            "supervisor": "supervisor.decision",
+            "schedule_tasks": "tasks.scheduled",
+        }
+        event_type = event_type_map.get(node_name, f"node.{node_name}")
+
+        await emit_trace_event(
+            db=db,
+            run_id=run_uuid,
+            event_type=event_type,
+            status="completed",
+            agent_id=node_name,
+            task_id=task_id,
+            payload={"stage": stage, "progress": node_state.get("progress", 0.0)},
+        )
+
+        # Emit additional events based on node output
+        if node_name in ("web_researcher", "academic_researcher", "data_researcher"):
+            # Check for new sources in budget update
+            budget_update = node_state.get("budget_update", {})
+            sources_found = budget_update.get("sources_found", 0)
+            if sources_found > 0:
+                await emit_trace_event(
+                    db=db,
+                    run_id=run_uuid,
+                    event_type="source.discovered",
+                    status="completed",
+                    agent_id=node_name,
+                    task_id=task_id,
+                    payload={"count": sources_found, "node": node_name},
+                )
+
+        elif node_name == "source_verifier":
+            # Check for new evidence
+            evidence = node_state.get("evidence", [])
+            if evidence:
+                await emit_trace_event(
+                    db=db,
+                    run_id=run_uuid,
+                    event_type="evidence.verified",
+                    status="completed",
+                    agent_id=node_name,
+                    task_id=task_id,
+                    payload={"count": len(evidence)},
+                )
+
+        elif node_name == "evidence_analyst":
+            # Check for contradictions
+            contradictions = node_state.get("contradictions", [])
+            if contradictions:
+                await emit_trace_event(
+                    db=db,
+                    run_id=run_uuid,
+                    event_type="claim.disputed",
+                    status="completed",
+                    agent_id=node_name,
+                    task_id=task_id,
+                    payload={"count": len(contradictions)},
+                )
+
+        elif node_name == "critic":
+            # Check for revision needed
+            evaluation = node_state.get("evaluation")
+            if evaluation and evaluation.get("needs_revision"):
+                await emit_trace_event(
+                    db=db,
+                    run_id=run_uuid,
+                    event_type="revision.requested",
+                    status="completed",
+                    agent_id=node_name,
+                    task_id=task_id,
+                    payload={"reasons": evaluation.get("issues", [])},
+                )
 
         await db.commit()

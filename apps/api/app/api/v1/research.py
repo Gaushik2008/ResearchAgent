@@ -1,5 +1,6 @@
 from collections.abc import AsyncGenerator
 from datetime import datetime
+from typing import cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -12,7 +13,7 @@ from sqlalchemy.orm import selectinload
 from app.api.v1.auth import get_current_active_user
 from app.core.database import get_db
 from app.core.logging import get_logger
-from app.models.research import ResearchRun, ResearchStatus
+from app.models.research import ResearchRun, ResearchStatus, TraceEvent
 from app.models.user import User
 from app.workers.research_tasks import start_research_task
 
@@ -109,37 +110,64 @@ class ReproducibilityManifestResponse(BaseModel):
 
 
 async def stream_research_events(run_id: str, db: AsyncSession) -> AsyncGenerator[str, None]:
-    """Stream research events via SSE."""
-    # This would be implemented with a proper event store
-    # For now, we'll poll the database
+    """Stream research events via SSE from trace_events table."""
     import asyncio
     import json
 
-    last_progress = -1.0
-    while True:
-        result = await db.execute(
-            select(ResearchRun).where(ResearchRun.id == UUID(run_id))
-        )
-        run = result.scalar_one_or_none()
-        if not run:
-            yield f"data: {json.dumps({'error': 'Run not found'})}\n\n"
-            break
+    run_uuid = UUID(run_id)
+    last_event_id: UUID | None = None
 
-        if run.progress != last_progress:
+    # Initial event - run created
+    result = await db.execute(
+        select(ResearchRun).where(ResearchRun.id == run_uuid)
+    )
+    run = result.scalar_one_or_none()
+    if not run:
+        yield f"data: {json.dumps({'error': 'Run not found', 'type': 'run.error'})}\n\n"
+        return
+
+    yield f"data: {json.dumps({'run_id': str(run.id), 'type': 'run.created', 'status': run.status.value, 'progress': run.progress, 'stage': run.current_stage, 'timestamp': run.created_at.isoformat()})}\n\n"
+
+    while True:
+        # Query for new trace events
+        query = select(TraceEvent).where(TraceEvent.run_id == run_uuid).order_by(TraceEvent.timestamp)
+        if last_event_id:
+            query = query.where(TraceEvent.id > last_event_id)
+
+        result = await db.execute(query)
+        events = cast(list[TraceEvent], result.scalars().all())
+
+        for trace_event in events:
+            last_event_id = trace_event.id
             data = {
-                "run_id": str(run.id),
-                "status": run.status.value,
-                "progress": run.progress,
-                "stage": run.current_stage,
-                "updated_at": run.updated_at.isoformat() if run.updated_at else None,
+                "run_id": str(trace_event.run_id),
+                "type": trace_event.event_type,
+                "agent": trace_event.agent_id,
+                "task_id": str(trace_event.task_id) if trace_event.task_id else None,
+                "status": trace_event.status,
+                "timestamp": trace_event.timestamp.isoformat(),
+                "duration_ms": trace_event.duration_ms,
+                "model": trace_event.model,
+                "tool": trace_event.tool_name,
+                "token_usage": trace_event.token_usage,
+                "retry_count": trace_event.retry_count,
+                "error_category": trace_event.error_category,
+                "payload": trace_event.payload,
             }
             yield f"data: {json.dumps(data)}\n\n"
-            last_progress = run.progress
 
+        # Check if run is complete
         if run.status in (ResearchStatus.COMPLETED, ResearchStatus.FAILED):
+            # Emit final events if any remaining
             break
 
-        await asyncio.sleep(1)
+        await asyncio.sleep(0.5)
+
+        # Refresh run status
+        result = await db.execute(select(ResearchRun).where(ResearchRun.id == run_uuid))
+        run = result.scalar_one_or_none()
+        if not run:
+            break
 
 
 @router.post("", response_model=ResearchResponse, status_code=status.HTTP_201_CREATED)

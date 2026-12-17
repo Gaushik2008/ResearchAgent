@@ -3,6 +3,7 @@ from app.models.research import (
     ResearchRun,
     ResearchStatus,
     ResearchTask,
+    TraceEvent,
 )
 from app.models.user import User
 
@@ -12,4 +13,5 @@ __all__ = [
     "ResearchTask",
     "ResearchCheckpoint",
     "ResearchStatus",
+    "TraceEvent",
 ]

@@ -134,7 +134,7 @@ class ResearchCoverageMap(BaseModel):
     evidence_gaps: list[str] = Field(default_factory=list)
     unanswered_questions: list[str] = Field(default_factory=list)
 
-    def update_coverage(self, subquestion_id: str, **kwargs) -> None:
+    def update_coverage(self, subquestion_id: str, **kwargs: Any) -> None:
         for sq in self.subquestions:
             if sq.subquestion_id == subquestion_id:
                 for k, v in kwargs.items():
@@ -369,7 +369,7 @@ class ResearchState(BaseModel):
         ]
         self.coverage_map._recalculate_overall()
 
-    def update_subquestion_coverage(self, subquestion_id: str, **kwargs) -> None:
+    def update_subquestion_coverage(self, subquestion_id: str, **kwargs: Any) -> None:
         self.coverage_map.update_coverage(subquestion_id, **kwargs)
 
 
