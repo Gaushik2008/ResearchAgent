@@ -1,5 +1,6 @@
 "use client";
 
+import { api } from "@/lib/api";
 import React, { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, AlertCircle, CheckCircle, Clock, Download, Filter, Search, BarChart2 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -64,9 +65,7 @@ export function CoverageMapVisualization({ runId, initialData }: CoverageMapVisu
   const fetchData = async () => {
     try {
       setLoading(true);
-      const response = await fetch(`/api/research/${runId}/coverage-map`);
-      if (!response.ok) throw new Error("Failed to fetch coverage map");
-      const result = await response.json();
+      const result = await api.getCoverageMap(runId);
       setData(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unknown error");

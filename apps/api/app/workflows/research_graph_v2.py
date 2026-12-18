@@ -296,6 +296,8 @@ def route_scheduled_tasks(state: ResearchState) -> str:
             "web_researcher", "academic_researcher", "data_researcher",
             "verify", "synthesize", "write", "evaluate", "revise", "end", "finalize"
         }
+        if next_agent == "end":
+            return "finalize"
         if next_agent in allowed:
             return cast(str, next_agent)
         return "finalize"
@@ -910,7 +912,7 @@ async def process_workflow_event(run_uuid: UUID, event: dict[str, Any], db: Asyn
 
         elif node_name == "source_verifier":
             # Check for new evidence
-            evidence = node_state.get("evidence", [])
+            evidence = node_state.get("verified_evidence", [])
             if evidence:
                 await emit_trace_event(
                     db=db,
@@ -938,7 +940,7 @@ async def process_workflow_event(run_uuid: UUID, event: dict[str, Any], db: Asyn
 
         elif node_name == "critic":
             # Check for revision needed
-            evaluation = node_state.get("evaluation")
+            evaluation = jsonable_encoder(node_state.get("evaluation"))
             if evaluation and evaluation.get("needs_revision"):
                 await emit_trace_event(
                     db=db,

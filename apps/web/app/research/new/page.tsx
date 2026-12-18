@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMutation } from '@tanstack/react-query';
 import { api } from '@/lib/api';
@@ -56,11 +56,24 @@ export default function NewResearchPage() {
   const [mode, setMode] = useState<ResearchMode>('standard');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  useEffect(() => {
+    const saved = sessionStorage.getItem('research-draft');
+    if (!saved) return;
+    try {
+      const draft = JSON.parse(saved);
+      if (typeof draft.question === 'string') setQuestion(draft.question);
+      if (['quick', 'standard', 'deep'].includes(draft.mode)) setMode(draft.mode);
+    } catch {
+      sessionStorage.removeItem('research-draft');
+    }
+  }, []);
+
   const createMutation = useMutation({
     mutationFn: async (data: { question: string; mode: ResearchMode }) => {
       return api.createResearch(data.question, data.mode);
     },
     onSuccess: (data) => {
+      sessionStorage.removeItem('research-draft');
       toast({ title: 'Research started', description: 'Your research run has been created' });
       router.push(`/research/${data.id}`);
       router.refresh();

@@ -183,12 +183,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
       - name: Check Python dependencies
         run: |
+          python -m venv "$RUNNER_TEMP/runtime"
+          "$RUNNER_TEMP/runtime/bin/pip" install ./apps/api
           pip install pip-audit
-          pip install ./apps/api
-          pip-audit
+          pip-audit --path "$RUNNER_TEMP/runtime/lib/python3.12/site-packages"
 
       - name: Check Node dependencies
+        if: always()
         run: |
           npm audit --audit-level=high

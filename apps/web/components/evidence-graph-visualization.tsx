@@ -1,5 +1,6 @@
 "use client";
 
+import { api } from "@/lib/api";
 import React, { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Search, Filter, Download, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -80,9 +81,7 @@ export function EvidenceGraphVisualization({ runId, initialData }: EvidenceGraph
   const fetchData = async () => {
     try {
       setLoading(true);
-      const response = await fetch(`/api/research/${runId}/evidence-graph`);
-      if (!response.ok) throw new Error("Failed to fetch evidence graph");
-      const result = await response.json();
+      const result = await api.getEvidenceGraph(runId);
       setData(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unknown error");

@@ -1,5 +1,6 @@
 "use client";
 
+import { api } from "@/lib/api";
 import React, { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, AlertTriangle, AlertCircle, Download, Filter, Search, Zap, GitBranch, Users, Calendar, Type, Ruler, Lightbulb, HelpCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -102,9 +103,7 @@ export function ContradictionEngineVisualization({ runId, initialData }: Contrad
   const fetchData = async () => {
     try {
       setLoading(true);
-      const response = await fetch(`/api/research/${runId}/contradictions`);
-      if (!response.ok) throw new Error("Failed to fetch contradictions");
-      const result = await response.json();
+      const result = await api.getContradictions(runId);
       setData(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unknown error");

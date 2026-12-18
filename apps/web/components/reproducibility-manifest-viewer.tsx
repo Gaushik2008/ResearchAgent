@@ -1,5 +1,6 @@
 "use client";
 
+import { api } from "@/lib/api";
 import React, { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, Download, Copy, Check, ExternalLink, FileText, Database, Cpu, Clock, AlertCircle, Info, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -50,9 +51,7 @@ export function ReproducibilityManifestViewer({ runId, initialData }: Reproducib
   const fetchData = async () => {
     try {
       setLoading(true);
-      const response = await fetch(`/api/research/${runId}/reproducibility-manifest`);
-      if (!response.ok) throw new Error("Failed to fetch reproducibility manifest");
-      const result = await response.json();
+      const result = await api.getReproducibilityManifest(runId);
       setData(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unknown error");
