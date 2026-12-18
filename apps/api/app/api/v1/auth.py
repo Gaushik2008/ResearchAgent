@@ -2,9 +2,10 @@ from datetime import datetime, timedelta, timezone
 
 UTC = timezone.utc
 
+import jwt
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
-from jose import JWTError, jwt
+from jwt import InvalidTokenError
 from passlib.context import CryptContext
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
@@ -89,7 +90,7 @@ async def get_current_user(
         if payload.get("type") != "access" or not isinstance(email, str):
             raise credentials_exception
         token_data = TokenData(email=email)
-    except JWTError:
+    except InvalidTokenError:
         raise credentials_exception from None
 
     result = await db.execute(select(User).where(User.email == token_data.email))
@@ -163,7 +164,7 @@ async def refresh_token(
         email = payload.get("sub")
         if payload.get("type") != "refresh" or not isinstance(email, str):
             raise HTTPException(status_code=401, detail="Invalid refresh token")
-    except JWTError:
+    except InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid refresh token") from None
 
     result = await db.execute(select(User).where(User.email == email))

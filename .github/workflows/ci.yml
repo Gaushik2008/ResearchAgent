@@ -192,6 +192,7 @@ jobs:
       - name: Check Python dependencies
         run: |
           python -m venv "$RUNNER_TEMP/runtime"
+          "$RUNNER_TEMP/runtime/bin/pip" install --upgrade pip
           "$RUNNER_TEMP/runtime/bin/pip" install ./apps/api
           pip install pip-audit
           pip-audit --path "$RUNNER_TEMP/runtime/lib/python3.12/site-packages"

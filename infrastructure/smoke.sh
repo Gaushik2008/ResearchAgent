@@ -10,7 +10,10 @@ stack() { docker compose --env-file /dev/null -f compose.prod.yml -p "$project" 
 trap 'stack down -v --remove-orphans' EXIT
 stack config -q
 stack run --rm --no-deps proxy caddy validate --config /etc/caddy/Caddyfile
-stack up --build -d --wait --wait-timeout 240 api worker web
+if ! stack up --build -d --wait --wait-timeout 240 api worker web; then
+  stack logs --tail 50 api worker web | sed -e "s/$POSTGRES_PASSWORD/[redacted]/g" -e "s/$SECRET_KEY/[redacted]/g"
+  exit 1
+fi
 stack exec -T api python - <<'PY'
 import asyncio
 import httpx

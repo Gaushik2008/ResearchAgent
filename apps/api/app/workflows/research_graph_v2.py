@@ -72,6 +72,7 @@ async def run_research_workflow(run_id: str, db: AsyncSession) -> None:
     # Run the workflow with checkpointing
     try:
         config = RunnableConfig(
+            recursion_limit=100,
             configurable={
                 "run_id": run_id,
                 "thread_id": run_id,  # For checkpointing
@@ -653,8 +654,8 @@ async def critic_node(state: ResearchState) -> ResearchState:
 
     if not state.report_ref:
         logger.warning("No report to evaluate")
-        state.current_stage = WorkflowStage.COMPLETED
-        state.terminal_status = WorkflowStage.COMPLETED
+        state.current_stage = WorkflowStage.FAILED
+        state.terminal_status = WorkflowStage.FAILED
         return state
 
     try:
@@ -719,7 +720,15 @@ async def finalize_node(state: ResearchState) -> ResearchState:
     logger.info("Finalizing workflow", run_id=str(state.run_id), stage=state.current_stage)
 
     if not state.terminal_status:
-        if state.current_stage == WorkflowStage.COMPLETED:
+        if not state.report_ref and state.current_stage == WorkflowStage.COMPLETED:
+            state.terminal_status = WorkflowStage.PARTIAL
+        elif state.current_stage == WorkflowStage.EVALUATING:
+            review = state.evaluation
+            if state.draft_report and state.verified_evidence and review and not review.needs_revision:
+                state.terminal_status = WorkflowStage.COMPLETED
+            else:
+                state.terminal_status = WorkflowStage.PARTIAL
+        elif state.current_stage == WorkflowStage.COMPLETED:
             state.terminal_status = WorkflowStage.COMPLETED
         elif state.current_stage == WorkflowStage.BUDGET_EXHAUSTED:
             state.terminal_status = WorkflowStage.BUDGET_EXHAUSTED
@@ -732,6 +741,7 @@ async def finalize_node(state: ResearchState) -> ResearchState:
         else:
             state.terminal_status = WorkflowStage.FAILED
 
+    state.current_stage = state.terminal_status
     state.progress = 1.0 if state.terminal_status == WorkflowStage.COMPLETED else state.progress
     state.updated_at = datetime.now(UTC).isoformat()
 
