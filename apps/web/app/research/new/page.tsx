@@ -57,15 +57,19 @@ export default function NewResearchPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    const saved = sessionStorage.getItem('research-draft');
-    if (!saved) return;
-    try {
-      const draft = JSON.parse(saved);
-      if (typeof draft.question === 'string') setQuestion(draft.question);
-      if (['quick', 'standard', 'deep'].includes(draft.mode)) setMode(draft.mode);
-    } catch {
-      sessionStorage.removeItem('research-draft');
-    }
+    const restore = () => {
+      const saved = sessionStorage.getItem('research-draft');
+      if (!saved) return;
+      try {
+        const draft = JSON.parse(saved);
+        if (typeof draft.question === 'string') setQuestion(draft.question);
+        if (['quick', 'standard', 'deep'].includes(draft.mode)) setMode(draft.mode);
+      } catch {
+        sessionStorage.removeItem('research-draft');
+      }
+    };
+    const timer = window.setTimeout(restore, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const createMutation = useMutation({

@@ -42,7 +42,7 @@ class ApiClient {
           } catch {
             this.clearTokens();
             if (typeof window !== 'undefined') {
-              window.location.href = '/login';
+              window.dispatchEvent(new Event('research-session-expired'));
             }
           }
         }

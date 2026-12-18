@@ -480,8 +480,6 @@ async def source_verifier_node(state: ResearchState) -> ResearchState:
 
     try:
         verifier = SourceVerifierAgent()
-        # In practice, would fetch source data by refs
-        # For now, pass empty list - agent will need to fetch from DB
         result = await verifier.execute(SourceVerifierInput(
             sources=state.collected_sources,
             config=state.config,

@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
+import { useRouter } from 'next/navigation';
 import { api } from './api';
 import type { User } from './types';
 
@@ -16,6 +17,7 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -32,13 +34,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
-    const accessToken = localStorage.getItem('access_token');
-    if (accessToken) {
-      refreshUser();
-    } else {
-      setIsLoading(false);
-    }
-  }, []);
+    const expired = () => {
+      setUser(null);
+      router.replace('/login');
+    };
+    window.addEventListener('research-session-expired', expired);
+    let active = true;
+    const restore = async () => {
+      if (!localStorage.getItem('access_token')) return null;
+      return api.getMe();
+    };
+    restore().then((account) => {
+      if (active) setUser(account);
+    }).catch(() => {
+      if (active) setUser(null);
+    }).finally(() => {
+      if (active) setIsLoading(false);
+    });
+    return () => {
+      active = false;
+      window.removeEventListener('research-session-expired', expired);
+    };
+  }, [router]);
 
   const login = async (email: string, password: string) => {
     await api.login(email, password);

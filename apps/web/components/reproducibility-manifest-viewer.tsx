@@ -1,7 +1,7 @@
 "use client";
 
 import { api } from "@/lib/api";
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, Download, Copy, Check, ExternalLink, FileText, Database, Cpu, Clock, AlertCircle, Info, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -42,23 +42,28 @@ export function ReproducibilityManifestViewer({ runId, initialData }: Reproducib
     "limitations",
   ]));
 
-  useEffect(() => {
-    if (!initialData) {
-      fetchData();
-    }
-  }, [runId, initialData]);
-
-  const fetchData = async () => {
+  const fetchData = useCallback(async (signal?: AbortSignal) => {
     try {
       setLoading(true);
+      setError(null);
       const result = await api.getReproducibilityManifest(runId);
-      setData(result);
+      if (!signal?.aborted) setData(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unknown error");
+      if (!signal?.aborted) setError(err instanceof Error ? err.message : "Unknown error");
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  };
+  }, [runId]);
+
+  useEffect(() => {
+    if (initialData) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => void fetchData(controller.signal), 0);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [initialData, fetchData]);
 
   const toggleSection = (section: string) => {
     setExpandedSections((prev) => {
@@ -104,7 +109,7 @@ export function ReproducibilityManifestViewer({ runId, initialData }: Reproducib
     return (
       <div className="text-center py-8 text-destructive">
         <p>Error loading reproducibility manifest: {error}</p>
-        <button onClick={fetchData} className="mt-2 text-sm underline">
+        <button onClick={() => void fetchData()} className="mt-2 text-sm underline">
           Retry
         </button>
       </div>

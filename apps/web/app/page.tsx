@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -91,6 +92,7 @@ const researchModes = [
 ];
 
 export default function HomePage() {
+  const router = useRouter();
   const [question, setQuestion] = useState('');
   const [mode, setMode] = useState('standard');
   const [isLoading, setIsLoading] = useState(false);
@@ -100,7 +102,7 @@ export default function HomePage() {
     if (!question.trim()) return;
     setIsLoading(true);
     sessionStorage.setItem('research-draft', JSON.stringify({ question: question.trim(), mode }));
-    window.location.assign('/research/new');
+    router.push('/research/new');
   };
 
   return (
