@@ -1,6 +1,7 @@
 "use client";
 
 import { api } from "@/lib/api";
+import { downloadReport, printReport } from "@/lib/report-export";
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -26,7 +27,7 @@ interface ResearchRun {
   created_at: string;
   started_at: string | null;
   completed_at: string | null;
-  report: Record<string, unknown> | null;
+  report: Record<string, unknown> | string | null;
   evaluation: Record<string, unknown> | null;
   error: string | null;
 }
@@ -85,6 +86,7 @@ export default function ResearchDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState("report");
+  const [exportError, setExportError] = useState<string | null>(null);
   useEffect(() => {
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -184,6 +186,24 @@ export default function ResearchDetailPage() {
 
   const statusConfig = getStatusConfig(run.status);
   const modeConfig = getModeConfig(run.mode);
+  const canExport = run.id === runId && run.report !== null && ["completed", "partial"].includes(run.status);
+  const canRerun = run.id === runId && ["completed", "partial", "failed", "cancelled", "interrupted", "budget_exhausted"].includes(run.status);
+  const exportCurrent = (format: "md" | "json" | "pdf") => {
+    if (!canExport || run.report === null) return;
+    setExportError(null);
+    try {
+      const current = { ...run, report: run.report };
+      if (format === "pdf") {
+        if (!printReport(current)) setExportError("Allow pop-ups to print or save the report as PDF.");
+      } else downloadReport(current, format);
+    } catch {
+      setExportError("Export failed. Please try again.");
+    }
+  };
+  const prepareRerun = () => {
+    sessionStorage.setItem("research-draft", JSON.stringify({ question: run.question, mode: run.mode }));
+    router.push("/research/new");
+  };
 
   return (
     <div className="container mx-auto py-8 px-4 space-y-6">
@@ -204,13 +224,21 @@ export default function ResearchDetailPage() {
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {canExport && <>
+            <Button variant="outline" onClick={() => exportCurrent("md")}><Download className="mr-2 h-4 w-4" />Markdown</Button>
+            <Button variant="outline" onClick={() => exportCurrent("json")}>JSON</Button>
+            <Button variant="outline" onClick={() => exportCurrent("pdf")}>Print / PDF</Button>
+          </>}
+          {canRerun && <Button variant="outline" onClick={prepareRerun}>Prepare new run</Button>}
           <Button variant="outline" onClick={() => router.back()}>
             <ArrowLeft className="mr-2 h-4 w-4" />
             Back to List
           </Button>
         </div>
       </div>
+
+      {exportError && <p role="alert" className="text-sm text-destructive">{exportError}</p>}
 
       {/* Progress Bar */}
       <Card>
