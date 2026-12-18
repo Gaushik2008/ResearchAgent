@@ -42,6 +42,6 @@
   "packageManager": "npm@10.8.2",
   "overrides": {
     "postcss": "^8.5.23",
-    "postcss-selector-parser": "^6.1.5"
+    "postcss-selector-parser": "6.1.6"
   }
 }
