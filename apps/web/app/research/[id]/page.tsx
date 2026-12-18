@@ -1,5 +1,6 @@
 "use client";
 
+import { api } from "@/lib/api";
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -30,6 +31,51 @@ interface ResearchRun {
   error: string | null;
 }
 
+function Report({ data }: { data: Record<string, unknown> }) {
+  const sections = [
+    ["executive_summary", "Executive summary"], ["research_scope", "Scope"],
+    ["methodology", "Methodology"], ["key_findings", "Key findings"],
+    ["evidence_analysis", "Evidence analysis"], ["contradictory_findings", "Contradictions"],
+    ["limitations", "Limitations"], ["conclusion", "Conclusion"],
+  ];
+  const references: unknown[] = Array.isArray(data.references) ? data.references : [];
+  return (
+    <article className="space-y-6 break-words text-foreground">
+      {typeof data.title === "string" && <h2>{data.title}</h2>}
+      {sections.map(([key, title]) => {
+        const value = data[key];
+        if (!value) return null;
+        return (
+          <section key={key}>
+            <h3>{title}</h3>
+            {Array.isArray(value) ? <ul>{value.map((item, index) => (
+              <li key={index}>{String(item)}</li>
+            ))}</ul> : <p className="whitespace-pre-wrap">{String(value)}</p>}
+          </section>
+        );
+      })}
+      <h3>References</h3>
+      {references.length === 0 && <p>No references were returned for this report.</p>}
+      <ol>
+        {references.map((item, index) => {
+          if (!item || typeof item !== "object") return <li key={index}>{String(item)}</li>;
+          const ref = item as Record<string, unknown>;
+          const title = String(ref.title || ref.url || ref.doi || "Untitled source");
+          const url = typeof ref.url === "string" ? ref.url : "";
+          return (
+            <li key={index}>
+              {/^https?:\/\//i.test(url) ? (
+                <a href={url} target="_blank" rel="noopener noreferrer" className="underline">{title}</a>
+              ) : title}
+              {typeof ref.publisher === "string" && ref.publisher && <span> · {ref.publisher}</span>}
+            </li>
+          );
+        })}
+      </ol>
+    </article>
+  );
+}
+
 export default function ResearchDetailPage() {
   const params = useParams();
   const router = useRouter();
@@ -39,55 +85,30 @@ export default function ResearchDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState("report");
-  const [sseEventSource, setSseEventSource] = useState<EventSource | null>(null);
-
   useEffect(() => {
-    fetchResearch();
-    setupSSE();
-
-    return () => {
-      if (sseEventSource) {
-        sseEventSource.close();
-      }
-    };
-  }, [runId]);
-
-  const fetchResearch = async () => {
-    try {
-      setLoading(true);
-      const response = await fetch(`/api/research/${runId}`);
-      if (!response.ok) {
-        if (response.status === 404) throw new Error("Research run not found");
-        throw new Error("Failed to fetch research");
-      }
-      const data = await response.json();
-      setRun(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unknown error");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const setupSSE = () => {
-    const eventSource = new EventSource(`/api/research/${runId}/stream`);
-    eventSource.onmessage = (event) => {
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
       try {
-        const data = JSON.parse(event.data);
-        if (data.status && data.progress !== undefined) {
-          setRun((prev) =>
-            prev ? { ...prev, status: data.status, progress: data.progress, current_stage: data.stage } : null
-          );
+        const data = await api.getResearch(runId);
+        if (disposed) return;
+        setRun(data);
+        setError(null);
+        if (!["completed", "partial", "failed", "cancelled", "interrupted", "budget_exhausted"].includes(data.status)) {
+          timer = setTimeout(refresh, 2500);
         }
       } catch {
-        // Ignore parse errors
+        if (!disposed) setError("Could not load research. Check your session and reload.");
+      } finally {
+        if (!disposed) setLoading(false);
       }
     };
-    eventSource.onerror = () => {
-      eventSource.close();
+    void refresh();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
     };
-    setSseEventSource(eventSource);
-  };
+  }, [runId]);
 
   const formatDate = (dateString: string | null) => {
     if (!dateString) return "—";
@@ -246,17 +267,15 @@ export default function ResearchDetailPage() {
           {run.report ? (
             <div className="prose prose-lg max-w-none">
               {typeof run.report === "string" ? (
-                <div dangerouslySetInnerHTML={{ __html: run.report }} />
+                <div className="whitespace-pre-wrap">{run.report}</div>
               ) : (
-                <pre className="bg-muted p-4 rounded overflow-auto text-sm">
-                  {JSON.stringify(run.report, null, 2)}
-                </pre>
+                <Report data={run.report} />
               )}
             </div>
-          ) : run.status === "completed" ? (
+          ) : ["completed", "failed", "partial", "interrupted", "cancelled", "budget_exhausted"].includes(run.status) ? (
             <div className="text-center py-12 text-muted-foreground">
               <FileText className="mx-auto h-12 w-12 mb-4" />
-              <p>Report not yet available</p>
+              <p>This run ended without a report.</p>
             </div>
           ) : (
             <div className="text-center py-12 text-muted-foreground">
@@ -291,7 +310,7 @@ export default function ResearchDetailPage() {
           {run.evaluation ? (
             <div className="prose prose-lg max-w-none">
               {typeof run.evaluation === "string" ? (
-                <div dangerouslySetInnerHTML={{ __html: run.evaluation }} />
+                <div className="whitespace-pre-wrap">{run.evaluation}</div>
               ) : (
                 <pre className="bg-muted p-4 rounded overflow-auto text-sm">
                   {JSON.stringify(run.evaluation, null, 2)}

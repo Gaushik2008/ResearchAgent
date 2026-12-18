@@ -1,19 +1,14 @@
-# Web Dockerfile
-FROM node:22-alpine
-
+FROM node:22-bookworm-slim
 WORKDIR /app
-
-# Install dependencies
-COPY apps/web/package*.json ./
+ENV NEXT_TELEMETRY_DISABLED=1
+COPY package.json package-lock.json ./
+COPY apps/web/ apps/web/
+COPY packages/contracts/ packages/contracts/
 RUN npm ci
-
-# Copy application code
-COPY apps/web/ ./
-COPY packages/contracts ./packages/contracts
-
-# Build for production (comment out for dev)
-# RUN npm run build
-
+ARG NEXT_PUBLIC_API_URL=http://localhost:8000
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+RUN npm run build:web && chown -R node:node apps/web/.next
+ENV NODE_ENV=production
+USER node
 EXPOSE 3000
-
-CMD ["npm", "run", "dev"]
+CMD ["npm","run","start","--workspace=apps/web","--","-H","0.0.0.0"]

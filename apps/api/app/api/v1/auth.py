@@ -2,9 +2,10 @@ from datetime import datetime, timedelta, timezone
 
 UTC = timezone.utc
 
+import jwt
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
-from jose import JWTError, jwt
+from jwt import InvalidTokenError
 from passlib.context import CryptContext
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
@@ -20,7 +21,7 @@ logger = get_logger(__name__)
 router = APIRouter()
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/login")
 
 
 class Token(BaseModel):
@@ -48,11 +49,11 @@ class UserResponse(BaseModel):
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    return pwd_context.verify(plain_password, hashed_password)
+    return bool(pwd_context.verify(plain_password, hashed_password))
 
 
 def get_password_hash(password: str) -> str:
-    return pwd_context.hash(password)
+    return str(pwd_context.hash(password))
 
 
 def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
@@ -61,17 +62,17 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None) -> s
         expire = datetime.now(UTC) + expires_delta
     else:
         expire = datetime.now(UTC) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-    to_encode.update({"exp": expire})
+    to_encode.update({"exp": expire, "type": "access"})
     encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
-    return encoded_jwt
+    return str(encoded_jwt)
 
 
 def create_refresh_token(data: dict) -> str:
     to_encode = data.copy()
     expire = datetime.now(UTC) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
-    to_encode.update({"exp": expire})
+    to_encode.update({"exp": expire, "type": "refresh"})
     encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
-    return encoded_jwt
+    return str(encoded_jwt)
 
 
 async def get_current_user(
@@ -86,10 +87,10 @@ async def get_current_user(
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
         email = payload.get("sub")
-        if email is None or not isinstance(email, str):
+        if payload.get("type") != "access" or not isinstance(email, str):
             raise credentials_exception
         token_data = TokenData(email=email)
-    except JWTError:
+    except InvalidTokenError:
         raise credentials_exception from None
 
     result = await db.execute(select(User).where(User.email == token_data.email))
@@ -113,6 +114,8 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)) ->
     if result.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Email already registered")
 
+    if len(user_data.password) < 12 or len(user_data.password.encode()) > 72:
+        raise HTTPException(status_code=422, detail="Use at least 12 characters and at most 72 bytes")
     hashed_password = get_password_hash(user_data.password)
     user = User(
         email=user_data.email,
@@ -153,20 +156,20 @@ async def login(
 
 @router.post("/refresh", response_model=Token)
 async def refresh_token(
-    token: str,
+    token: str = Depends(oauth2_scheme),
     db: AsyncSession = Depends(get_db),
 ) -> Token:
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
         email = payload.get("sub")
-        if email is None or not isinstance(email, str):
+        if payload.get("type") != "refresh" or not isinstance(email, str):
             raise HTTPException(status_code=401, detail="Invalid refresh token")
-    except JWTError:
+    except InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid refresh token") from None
 
     result = await db.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
-    if not user:
+    if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="User not found")
 
     access_token = create_access_token(data={"sub": user.email})

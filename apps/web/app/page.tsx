@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -91,6 +92,7 @@ const researchModes = [
 ];
 
 export default function HomePage() {
+  const router = useRouter();
   const [question, setQuestion] = useState('');
   const [mode, setMode] = useState('standard');
   const [isLoading, setIsLoading] = useState(false);
@@ -99,9 +101,8 @@ export default function HomePage() {
     e.preventDefault();
     if (!question.trim()) return;
     setIsLoading(true);
-    // In a real app, this would navigate to the research workspace
-    // window.location.href = `/research?question=${encodeURIComponent(question)}&mode=${mode}`;
-    setTimeout(() => setIsLoading(false), 1000);
+    sessionStorage.setItem('research-draft', JSON.stringify({ question: question.trim(), mode }));
+    router.push('/research/new');
   };
 
   return (
@@ -123,8 +124,8 @@ export default function HomePage() {
             <Link href="/research" className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors">
               Dashboard
             </Link>
-            <Link href="/settings" className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors">
-              Settings
+            <Link href="/login" className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors">
+              Sign in
             </Link>
           </div>
         </div>
@@ -306,7 +307,7 @@ export default function HomePage() {
               <h4 className="mb-4 font-semibold">Product</h4>
               <ul className="space-y-2 text-sm text-muted-foreground">
                 <li><Link href="/research" className="hover:text-foreground transition-colors">Dashboard</Link></li>
-                <li><Link href="/settings" className="hover:text-foreground transition-colors">Settings</Link></li>
+                <li><Link href="/login" className="hover:text-foreground transition-colors">Sign in</Link></li>
                 <li><Link href="#" className="hover:text-foreground transition-colors">API Docs</Link></li>
                 <li><Link href="#" className="hover:text-foreground transition-colors">Pricing</Link></li>
               </ul>
@@ -323,7 +324,7 @@ export default function HomePage() {
             <div>
               <h4 className="mb-4 font-semibold">Connect</h4>
               <div className="flex gap-4">
-                <a href="#" className="text-muted-foreground hover:text-foreground transition-colors" aria-label="GitHub">
+                <a href="https://github.com/Gaushik2008/ResearchAgent" className="text-muted-foreground hover:text-foreground transition-colors" aria-label="GitHub">
                   <Github className="h-5 w-5" />
                 </a>
                 <a href="#" className="text-muted-foreground hover:text-foreground transition-colors" aria-label="Twitter">

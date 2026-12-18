@@ -26,6 +26,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
+          cache-dependency-path: apps/api/pyproject.toml
 
       - name: Install dependencies
         run: |
@@ -51,7 +52,7 @@ jobs:
           POSTGRES_USER: research_agent
           POSTGRES_PASSWORD: research_agent
           POSTGRES_DB: research_agent_test
-        ports: 5432:5432
+        ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U research_agent -d research_agent_test"
           --health-interval 10s
@@ -59,7 +60,7 @@ jobs:
           --health-retries 5
       redis:
         image: redis:7-alpine
-        ports: 6379:6379
+        ports: ["6379:6379"]
         options: --health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 5
     steps:
       - uses: actions/checkout@v4
@@ -69,6 +70,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
+          cache-dependency-path: apps/api/pyproject.toml
 
       - name: Install dependencies
         run: |
@@ -106,6 +108,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
+        working-directory: .
         run: npm ci
 
       - name: Run ESLint
@@ -131,6 +134,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
+        working-directory: .
         run: npm ci
 
       - name: Run tests
@@ -146,17 +150,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build API image
-        run: docker build -f infrastructure/docker/api.Dockerfile -t research-agent-api:test .
-
-      - name: Build Worker image
-        run: docker build -f infrastructure/docker/worker.Dockerfile -t research-agent-worker:test .
-
-      - name: Build Web image
-        run: docker build -f infrastructure/docker/web.Dockerfile -t research-agent-web:test .
+      - name: Boot isolated production stack and verify deployment
+        run: bash infrastructure/smoke.sh
 
   # Security scanning
   security-scan:
+    permissions:
+      contents: read
+      security-events: write
     name: Security Scan
     runs-on: ubuntu-latest
     steps:
@@ -182,12 +183,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
       - name: Check Python dependencies
         run: |
+          python -m venv "$RUNNER_TEMP/runtime"
+          "$RUNNER_TEMP/runtime/bin/pip" install --upgrade pip
+          "$RUNNER_TEMP/runtime/bin/pip" install ./apps/api
           pip install pip-audit
-          pip-audit --requirement apps/api/pyproject.toml
+          pip-audit --path "$RUNNER_TEMP/runtime/lib/python3.12/site-packages"
 
       - name: Check Node dependencies
+        if: always()
         run: |
-          cd apps/web
           npm audit --audit-level=high

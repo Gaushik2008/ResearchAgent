@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import { api } from "@/lib/api";
+import React, { useCallback, useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, AlertTriangle, AlertCircle, Download, Filter, Search, Zap, GitBranch, Users, Calendar, Type, Ruler, Lightbulb, HelpCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -93,25 +94,28 @@ export function ContradictionEngineVisualization({ runId, initialData }: Contrad
   const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set());
   const [selectedContradiction, setSelectedContradiction] = useState<ContradictionAnalysis | null>(null);
 
-  useEffect(() => {
-    if (!initialData) {
-      fetchData();
-    }
-  }, [runId, initialData]);
-
-  const fetchData = async () => {
+  const fetchData = useCallback(async (signal?: AbortSignal) => {
     try {
       setLoading(true);
-      const response = await fetch(`/api/research/${runId}/contradictions`);
-      if (!response.ok) throw new Error("Failed to fetch contradictions");
-      const result = await response.json();
-      setData(result);
+      setError(null);
+      const result = await api.getContradictions(runId);
+      if (!signal?.aborted) setData(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unknown error");
+      if (!signal?.aborted) setError(err instanceof Error ? err.message : "Unknown error");
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  };
+  }, [runId]);
+
+  useEffect(() => {
+    if (initialData) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => void fetchData(controller.signal), 0);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [initialData, fetchData]);
 
   const filteredContradictions = data
     ? data.contradictions.filter((c) => {
@@ -164,7 +168,7 @@ export function ContradictionEngineVisualization({ runId, initialData }: Contrad
     return (
       <div className="text-center py-8 text-destructive">
         <p>Error loading contradictions: {error}</p>
-        <button onClick={fetchData} className="mt-2 text-sm underline">
+        <button onClick={() => void fetchData()} className="mt-2 text-sm underline">
           Retry
         </button>
       </div>

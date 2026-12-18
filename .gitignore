@@ -80,3 +80,5 @@ pip-wheel-metadata/
 # IDE specific
 *.vscode/
 *.idea/
+.env.production
+.env.deploy

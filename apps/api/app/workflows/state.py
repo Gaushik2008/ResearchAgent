@@ -210,6 +210,10 @@ class ResearchState(BaseModel):
     pending_task_ids: list[str] = Field(default_factory=list)
 
     # Research artifacts (stored by reference ID, not embedded)
+    collected_sources: list[dict[str, Any]] = Field(default_factory=list)
+    verified_evidence: list[dict[str, Any]] = Field(default_factory=list)
+    mapped_claims: list[dict[str, Any]] = Field(default_factory=list)
+    draft_report: dict[str, Any] = Field(default_factory=dict)
     source_refs: list[str] = Field(default_factory=list)
     evidence_refs: list[str] = Field(default_factory=list)
     claim_refs: list[str] = Field(default_factory=list)
