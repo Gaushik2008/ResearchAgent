@@ -9,6 +9,7 @@ from uuid import UUID
 from celery import shared_task
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
 from app.models.research import ResearchCheckpoint, ResearchRun, ResearchStatus
@@ -20,8 +21,7 @@ logger = logging.getLogger(__name__)
 worker_engine = create_async_engine(
     settings.DATABASE_URL,
     pool_pre_ping=True,
-    pool_size=5,
-    max_overflow=10,
+    poolclass=NullPool,
 )
 
 WorkerAsyncSession = async_sessionmaker(

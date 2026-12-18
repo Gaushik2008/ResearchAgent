@@ -1,0 +1,14 @@
+{$DOMAIN} {
+    @outside not remote_ip {$DEMO_CIDR}
+    abort @outside
+    header X-Content-Type-Options nosniff
+    header Referrer-Policy no-referrer
+    handle /api/v1/* {
+        reverse_proxy api:8000 {
+            flush_interval -1
+        }
+    }
+    handle {
+        reverse_proxy web:3000
+    }
+}

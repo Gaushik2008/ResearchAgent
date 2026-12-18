@@ -15,7 +15,7 @@ from app.core.database import get_db
 from app.core.logging import get_logger
 from app.models.research import ResearchRun, ResearchStatus, TraceEvent
 from app.models.user import User
-from app.workers.research_tasks import start_research_task
+from app.workers.celery_app import celery_app
 
 logger = get_logger(__name__)
 
@@ -188,7 +188,7 @@ async def create_research(
     await db.refresh(run)
 
     # Start background task
-    start_research_task.delay(str(run.id))
+    celery_app.send_task("app.workers.research_tasks.start_research_task", args=[str(run.id)])
 
     return ResearchResponse(
         id=str(run.id),
@@ -415,4 +415,6 @@ async def get_reproducibility_manifest(
         raise HTTPException(status_code=404, detail="Research run not found")
 
     manifest = run.source_metadata.get("reproducibility_manifest", {})
+    if not manifest:
+        raise HTTPException(status_code=404, detail="Manifest not available yet")
     return ReproducibilityManifestResponse(**manifest)

@@ -85,13 +85,14 @@ class ApiClient {
 
   // Auth
   async register(email: string, password: string, fullName?: string) {
-    const response = await this.client.post('/register', { email, password, full_name: fullName });
-    this.setTokens(response.data.access_token, response.data.refresh_token);
-    return response.data;
+    await this.client.post('/register', { email, password, full_name: fullName });
+    return this.login(email, password);
   }
 
   async login(email: string, password: string) {
-    const response = await this.client.post('/login', { email, password });
+    const response = await this.client.post('/login', new URLSearchParams({ username: email, password }), {
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    });
     this.setTokens(response.data.access_token, response.data.refresh_token);
     return response.data;
   }
@@ -145,13 +146,6 @@ class ApiClient {
   async getReproducibilityManifest(runId: string) {
     const response = await this.client.get(`/research/${runId}/reproducibility-manifest`);
     return response.data;
-  }
-
-  // SSE stream
-  createEventSource(runId: string): EventSource {
-    const token = this.accessToken;
-    const url = `${API_URL}/api/v1/research/${runId}/stream?token=${encodeURIComponent(token || '')}`;
-    return new EventSource(url);
   }
 
   // Models

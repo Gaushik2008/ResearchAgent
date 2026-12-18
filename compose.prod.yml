@@ -1,0 +1,97 @@
+name: researchagent-prod
+x-runtime: &runtime
+  ENVIRONMENT: production
+  LOG_LEVEL: INFO
+  SECRET_KEY: ${SECRET_KEY:?Generate a unique secret}
+  DATABASE_URL: postgresql+asyncpg://research:${POSTGRES_PASSWORD:?Use a random hex password}@postgres:5432/research
+  REDIS_URL: redis://redis:6379/0
+  CELERY_BROKER_URL: redis://redis:6379/1
+  CELERY_RESULT_BACKEND: redis://redis:6379/2
+  NEXT_PUBLIC_APP_URL: https://${DOMAIN:?Set the public hostname}
+  MODEL_PROVIDER_API_KEY: ${MODEL_PROVIDER_API_KEY:?Set NVIDIA key}
+  FAST_MODEL: ${FAST_MODEL:-nvidia/nemotron-3-nano-30b-a3b}
+  STRONG_MODEL: ${STRONG_MODEL:-nvidia/nemotron-3-ultra-550b-a55b}
+  TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+  BRAVE_SEARCH_API_KEY: ${BRAVE_SEARCH_API_KEY:-}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: research
+      POSTGRES_DB: research
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set password}
+    volumes: ["database:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "research", "-d", "research"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: ["queue:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+  api:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/api.Dockerfile
+    restart: unless-stopped
+    environment: *runtime
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/api/v1/readiness', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 12
+  worker:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/worker.Dockerfile
+    restart: unless-stopped
+    environment: *runtime
+    depends_on:
+      api: {condition: service_healthy}
+    stop_grace_period: 2m
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.workers.celery_app:celery_app inspect ping -d celery@$$HOSTNAME --timeout=5"]
+      interval: 30s
+      timeout: 12s
+      retries: 5
+  web:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/web.Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: https://${DOMAIN:?Set hostname}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?Set hostname}
+      DEMO_CIDR: ${DEMO_CIDR:?Set trusted presenter IP range}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./infrastructure/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    depends_on:
+      web: {condition: service_healthy}
+      worker: {condition: service_healthy}
+volumes:
+  database:
+  queue:
+  certificates:

@@ -4,9 +4,10 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
+from fastapi.encoders import jsonable_encoder
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, StateGraph
 from langgraph.pregel import Pregel
-from langgraph.types import RunnableConfig
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -356,6 +357,7 @@ async def web_researcher_node(state: ResearchState) -> ResearchState:
 
         if result.success and result.output:
             # Apply results
+            state.collected_sources.extend(result.output.model_dump(mode="json")["sources"])
             sources = [s.get("content_hash", f"src_{i}") for i, s in enumerate(result.output.sources)]
             apply_agent_result(
                 state,
@@ -399,6 +401,7 @@ async def academic_researcher_node(state: ResearchState) -> ResearchState:
         ))
 
         if result.success and result.output:
+            state.collected_sources.extend(result.output.model_dump(mode="json")["sources"])
             sources = [s.get("content_hash", f"src_{i}") for i, s in enumerate(result.output.sources)]
             apply_agent_result(
                 state,
@@ -442,6 +445,7 @@ async def data_researcher_node(state: ResearchState) -> ResearchState:
         ))
 
         if result.success and result.output:
+            state.collected_sources.extend(result.output.model_dump(mode="json")["sources"])
             sources = [s.get("content_hash", f"src_{i}") for i, s in enumerate(result.output.sources)]
             apply_agent_result(
                 state,
@@ -476,11 +480,14 @@ async def source_verifier_node(state: ResearchState) -> ResearchState:
         # In practice, would fetch source data by refs
         # For now, pass empty list - agent will need to fetch from DB
         result = await verifier.execute(SourceVerifierInput(
-            sources=[],  # Would be populated from DB by refs
+            sources=state.collected_sources,
             config=state.config,
         ))
 
         if result.success and result.output:
+            verified = result.output.model_dump(mode="json")
+            state.collected_sources = verified["sources"]
+            state.verified_evidence = verified["evidence"]
             evidence = [e.get("evidence_id", f"ev_{i}") for i, e in enumerate(result.output.evidence)]
 
             # Update evidence graph with sources and evidence
@@ -526,12 +533,13 @@ async def evidence_analyst_node(state: ResearchState) -> ResearchState:
     try:
         analyst = EvidenceAnalystAgent()
         result = await analyst.execute(EvidenceAnalystInput(
-            evidence=[],  # Would be populated from DB by refs
-            sources=[],
+            evidence=state.verified_evidence,
+            sources=state.collected_sources,
             config=state.config,
         ))
 
         if result.success and result.output:
+            state.mapped_claims = result.output.model_dump(mode="json")["claims"]
             claims = [c.get("claim_id", f"cl_{i}") for i, c in enumerate(result.output.claims)]
             contradictions = [c.get("contradiction_id", f"ct_{i}") for i, c in enumerate(result.output.contradictions)]
 
@@ -609,14 +617,15 @@ async def report_writer_node(state: ResearchState) -> ResearchState:
         result = await writer.execute(ReportWriterInput(
             question=state.question,
             plan=state.plan,
-            claims=[],  # Would be populated from DB
-            evidence=[],
-            sources=[],
+            claims=state.mapped_claims,
+            evidence=state.verified_evidence,
+            sources=state.collected_sources,
             config=state.config,
         ))
 
         if result.success and result.output:
             report_id = f"report_{state.run_id}_{state.revision_count}"
+            state.draft_report = result.output.model_dump(mode="json")
             state.report_ref = report_id
             apply_agent_result(
                 state,
@@ -651,10 +660,10 @@ async def critic_node(state: ResearchState) -> ResearchState:
         result = await critic.execute(CriticInput(
             question=state.question,
             plan=state.plan,
-            report={},  # Would be populated from DB
-            claims=[],
-            evidence=[],
-            sources=[],
+            report=state.draft_report,
+            claims=state.mapped_claims,
+            evidence=state.verified_evidence,
+            sources=state.collected_sources,
             config=state.config,
         ))
 
@@ -814,10 +823,10 @@ async def process_workflow_event(run_uuid: UUID, event: dict[str, Any], db: Asyn
                 WorkflowStage.EVALUATING: ResearchStatus.EVALUATING,
                 WorkflowStage.COMPLETED: ResearchStatus.COMPLETED,
                 WorkflowStage.FAILED: ResearchStatus.FAILED,
-                WorkflowStage.PARTIAL: ResearchStatus.COMPLETED,  # Partial success
-                WorkflowStage.BUDGET_EXHAUSTED: ResearchStatus.COMPLETED,
-                WorkflowStage.CANCELLED: ResearchStatus.FAILED,
-                WorkflowStage.INTERRUPTED: ResearchStatus.FAILED,
+                WorkflowStage.PARTIAL: ResearchStatus.PARTIAL,
+                WorkflowStage.BUDGET_EXHAUSTED: ResearchStatus.BUDGET_EXHAUSTED,
+                WorkflowStage.CANCELLED: ResearchStatus.CANCELLED,
+                WorkflowStage.INTERRUPTED: ResearchStatus.INTERRUPTED,
             }
 
             if stage in stage_to_status:
@@ -828,10 +837,23 @@ async def process_workflow_event(run_uuid: UUID, event: dict[str, Any], db: Asyn
                         WorkflowStage.CANCELLED, WorkflowStage.INTERRUPTED):
                 run.completed_at = datetime.now(UTC)
 
-        # Update budget usage
+        metadata = dict(run.source_metadata or {})
+        for key in ("evidence_graph", "coverage_map", "contradiction_engine", "evaluation"):
+            if node_state.get(key) is not None:
+                metadata[key] = jsonable_encoder(node_state[key])
+        if node_state.get("draft_report"):
+            metadata["report"] = jsonable_encoder(node_state["draft_report"])
+        manifest = (node_state.get("config") or {}).get("reproducibility_manifest")
+        if manifest:
+            metadata["reproducibility_manifest"] = jsonable_encoder(manifest)
+        run.source_metadata = metadata
+        if run.status == ResearchStatus.COMPLETED and not metadata.get("report"):
+            run.status = ResearchStatus.PARTIAL
+            run.error = "No report was generated."
+
         budget = node_state.get("budget")
         if budget:
-            run.config["budget_usage"] = budget
+            run.config = {**run.config, "budget_usage": jsonable_encoder(budget)}
 
         # Emit trace event for this node
         task_id = node_state.get("current_task_id")

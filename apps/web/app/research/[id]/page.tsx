@@ -1,5 +1,6 @@
 "use client";
 
+import { api } from "@/lib/api";
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -39,55 +40,30 @@ export default function ResearchDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState("report");
-  const [sseEventSource, setSseEventSource] = useState<EventSource | null>(null);
-
   useEffect(() => {
-    fetchResearch();
-    setupSSE();
-
-    return () => {
-      if (sseEventSource) {
-        sseEventSource.close();
-      }
-    };
-  }, [runId]);
-
-  const fetchResearch = async () => {
-    try {
-      setLoading(true);
-      const response = await fetch(`/api/research/${runId}`);
-      if (!response.ok) {
-        if (response.status === 404) throw new Error("Research run not found");
-        throw new Error("Failed to fetch research");
-      }
-      const data = await response.json();
-      setRun(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unknown error");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const setupSSE = () => {
-    const eventSource = new EventSource(`/api/research/${runId}/stream`);
-    eventSource.onmessage = (event) => {
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
       try {
-        const data = JSON.parse(event.data);
-        if (data.status && data.progress !== undefined) {
-          setRun((prev) =>
-            prev ? { ...prev, status: data.status, progress: data.progress, current_stage: data.stage } : null
-          );
+        const data = await api.getResearch(runId);
+        if (disposed) return;
+        setRun(data);
+        setError(null);
+        if (!["completed", "partial", "failed", "cancelled", "interrupted", "budget_exhausted"].includes(data.status)) {
+          timer = setTimeout(refresh, 2500);
         }
       } catch {
-        // Ignore parse errors
+        if (!disposed) setError("Could not load research. Check your session and reload.");
+      } finally {
+        if (!disposed) setLoading(false);
       }
     };
-    eventSource.onerror = () => {
-      eventSource.close();
+    void refresh();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
     };
-    setSseEventSource(eventSource);
-  };
+  }, [runId]);
 
   const formatDate = (dateString: string | null) => {
     if (!dateString) return "—";
@@ -246,7 +222,7 @@ export default function ResearchDetailPage() {
           {run.report ? (
             <div className="prose prose-lg max-w-none">
               {typeof run.report === "string" ? (
-                <div dangerouslySetInnerHTML={{ __html: run.report }} />
+                <div className="whitespace-pre-wrap">{run.report}</div>
               ) : (
                 <pre className="bg-muted p-4 rounded overflow-auto text-sm">
                   {JSON.stringify(run.report, null, 2)}
@@ -291,7 +267,7 @@ export default function ResearchDetailPage() {
           {run.evaluation ? (
             <div className="prose prose-lg max-w-none">
               {typeof run.evaluation === "string" ? (
-                <div dangerouslySetInnerHTML={{ __html: run.evaluation }} />
+                <div className="whitespace-pre-wrap">{run.evaluation}</div>
               ) : (
                 <pre className="bg-muted p-4 rounded overflow-auto text-sm">
                   {JSON.stringify(run.evaluation, null, 2)}
