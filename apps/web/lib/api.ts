@@ -150,7 +150,7 @@ class ApiClient {
 
   // Models
   async getModels() {
-    const response = await this.client.get('/models');
+    const response = await this.client.get('/settings/models');
     return response.data;
   }
 }

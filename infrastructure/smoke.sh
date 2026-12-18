@@ -50,4 +50,9 @@ with httpx.Client(base_url="http://127.0.0.1:8000/api/v1/") as client:
 inspect = celery_app.control.inspect(timeout=6)
 assert any("app.workers.research_tasks.start_research_task" in jobs for jobs in (inspect.registered() or {}).values())
 assert any(q["name"] == "research" for queues in (inspect.active_queues() or {}).values() for q in queues)
+# Exercise broker delivery without invoking a model or creating a user run.
+from uuid import uuid4
+probe = celery_app.send_task("app.workers.research_tasks.start_research_task", args=[str(uuid4())])
+probe.get(timeout=30)
+probe.forget()
 PY

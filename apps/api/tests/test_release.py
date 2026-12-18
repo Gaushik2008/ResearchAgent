@@ -10,7 +10,8 @@ from app.workflows.state import WorkflowStage, create_initial_state
 
 def test_release_routes_and_graph() -> None:
     paths = app.openapi()["paths"]
-    assert "/api/v1/research" in paths
+    assert "/api/v1/settings/research" in paths
+    assert paths["/api/v1/research"]["get"]["operationId"].startswith("list_research")
     assert "/api/v1/research/{run_id}/stream" in paths
     assert "/api/v1/readiness" in paths
     assert build_research_workflow() is not None

@@ -103,7 +103,7 @@ async def readiness_check(response: Response) -> dict:
 
 
 app.include_router(auth.router, prefix="/api/v1", tags=["Authentication"])
-app.include_router(settings_router.router, prefix="/api/v1", tags=["Configuration"])
+app.include_router(settings_router.router, prefix="/api/v1/settings", tags=["Configuration"])
 app.include_router(research.router, prefix="/api/v1/research", tags=["Research"])
 
 
