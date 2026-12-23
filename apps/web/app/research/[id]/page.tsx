@@ -1,5 +1,6 @@
 "use client";
 
+import { watchRun, isFinalRun } from "@/lib/watch-run";
 import { api } from "@/lib/api";
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -85,30 +86,22 @@ export default function ResearchDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState("report");
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => setAttempt(value => value + 1);
+
   useEffect(() => {
-    let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const refresh = async () => {
-      try {
-        const data = await api.getResearch(runId);
-        if (disposed) return;
-        setRun(data);
-        setError(null);
-        if (!["completed", "partial", "failed", "cancelled", "interrupted", "budget_exhausted"].includes(data.status)) {
-          timer = setTimeout(refresh, 2500);
-        }
-      } catch {
-        if (!disposed) setError("Could not load research. Check your session and reload.");
-      } finally {
-        if (!disposed) setLoading(false);
-      }
-    };
-    void refresh();
-    return () => {
-      disposed = true;
-      clearTimeout(timer);
-    };
-  }, [runId]);
+    setLoading(true);
+    setRun(null);
+    setError(null);
+    return watchRun<ResearchRun>(
+      signal => api.getResearch(runId, signal),
+      (snapshot, message) => {
+        setRun(snapshot);
+        setError(message);
+        setLoading(false);
+      },
+    );
+  }, [runId, attempt]);
 
   const formatDate = (dateString: string | null) => {
     if (!dateString) return "—";
@@ -155,12 +148,13 @@ export default function ResearchDetailPage() {
     );
   }
 
-  if (error) {
+  if (error && !run) {
     return (
       <div className="text-center py-12">
         <AlertCircle className="mx-auto h-12 w-12 text-destructive mb-4" />
         <h2 className="text-xl font-semibold mb-2">Error</h2>
-        <p className="text-muted-foreground mb-4">{error}</p>
+        <p className="text-muted-foreground mb-4" role="status">{error}</p>
+        <Button className="mr-2" onClick={retry}>Retry now</Button>
         <Button onClick={() => router.back()} variant="outline">
           <ArrowLeft className="mr-2 h-4 w-4" />
           Go Back
@@ -187,14 +181,20 @@ export default function ResearchDetailPage() {
 
   return (
     <div className="container mx-auto py-8 px-4 space-y-6">
+      {error && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
+          <span>{error}</span>
+          <Button variant="outline" onClick={retry}>Retry now</Button>
+        </div>
+      )}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-        <div className="flex items-start gap-4">
+        <div className="flex items-start gap-4 min-w-0">
           <Button variant="ghost" size="icon" onClick={() => router.back()}>
             <ArrowLeft className="h-4 w-4" />
           </Button>
-          <div>
-            <h1 className="text-2xl font-bold truncate max-w-2xl">{run.question}</h1>
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold break-words max-w-2xl">{run.question}</h1>
             <div className="flex flex-wrap items-center gap-2 mt-2">
               <Badge className={cn("gap-1", statusConfig.color)}>{statusConfig.icon}<span>{statusConfig.label}</span></Badge>
               <Badge className={cn("gap-1", modeConfig.color)}><Brain className="h-3 w-3" /><span>{modeConfig.label}</span></Badge>
@@ -272,7 +272,7 @@ export default function ResearchDetailPage() {
                 <Report data={run.report} />
               )}
             </div>
-          ) : ["completed", "failed", "partial", "interrupted", "cancelled", "budget_exhausted"].includes(run.status) ? (
+          ) : isFinalRun(run.status) ? (
             <div className="text-center py-12 text-muted-foreground">
               <FileText className="mx-auto h-12 w-12 mb-4" />
               <p>This run ended without a report.</p>
