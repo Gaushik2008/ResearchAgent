@@ -9,15 +9,47 @@ ResearchForge AI is a production-oriented autonomous multi-agent AI research pla
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![Node 22+](https://img.shields.io/badge/node-22+-green.svg)](https://nodejs.org/)
 
+## Internal pilot
+
+Use this application for analyst-led research on public information. Start with
+a vendor comparison, engineering pilot, market assessment or build-or-buy brief
+in New Research. Edit the question to specify the decision, alternatives,
+time period and acceptance criteria. Questions and source material may go
+to external providers. Keep private company and customer information out.
+
+Production Compose closes self-registration by default. Keep the network
+restriction in place. After migrations and startup, provision one account
+per analyst from a trusted terminal on the host, using the same Compose
+environment file as the running stack.
+
+```bash
+docker compose -f compose.prod.yml exec api python -m app.provision
+```
+
+Enter the email and password interactively. Existing accounts can still sign in.
+Review existing users before rollout. Development permits self-registration
+by default. Set ALLOW_SELF_REGISTRATION=false to close it there too.
+
+For an initial trial, have two analysts independently check a vendor decision.
+Open the primary sources for each material claim, record publication dates,
+check conflicting findings and mark missing evidence. Have a named reviewer
+approve any recommendation outside the app. A completed run is not approval.
+Track unsupported claims, elapsed time, cost per report and reviewer corrections.
+Stop the trial if data crosses accounts or a material citation cannot be traced.
+
+Accounts own separate runs. Shared workspaces, company SSO, approval records,
+enforced retention and live-provider acceptance are outside this pilot.
+Resolve dependency audit findings before rollout.
+
 ## Features
 
 - **Nine Specialized Agents**: Supervisor, Planner, Web Researcher, Academic Researcher, Data Researcher, Source Verifier, Evidence Analyst, Report Writer, and Critic
 - **Real Source Retrieval**: Web search (Tavily/Brave), academic papers (arXiv/OpenAlex/Crossref), and data sources
-- **Evidence-Grounded Reports**: Every claim backed by verifiable evidence with clickable citations
+- **Evidence-Grounded Reports**: Reports include source references for human verification
 - **Contradiction Detection**: Identifies and presents conflicting findings transparently
 - **Live Execution Tracking**: Watch agents work in real-time via Server-Sent Events
 - **Quality Gates**: Deterministic validation + model-assisted evaluation with bounded self-correction
-- **Production Security**: Prompt injection defense, SSRF protection, tenant isolation
+- **Access controls**: Prompt injection defense, SSRF protection, owner-scoped research runs
 - **Three Research Modes**: Quick, Standard, and Deep research with configurable depth
 
 ## Architecture

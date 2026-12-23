@@ -16,8 +16,10 @@ if ! stack up --build -d --wait --wait-timeout 240 api worker web; then
 fi
 stack exec -T api python - <<'PY'
 import asyncio
+from uuid import UUID
 import httpx
 from sqlalchemy import select
+from app.api.v1.auth import UserCreate, provision_user
 from app.models import ResearchRun, ResearchCheckpoint, ResearchTask, User
 from app.core.database import async_session_maker
 from app.workers.celery_app import celery_app
@@ -35,11 +37,19 @@ async def check():
         await db.flush()
         assert (await db.scalar(select(ResearchRun))) is not None
         await db.rollback()
+        await provision_user(UserCreate(email="demo@example.org", password="test-only-password"), db)
+        owner = await provision_user(UserCreate(email="owner@example.org", password="test-only-password"), db)
+        private = ResearchRun(owner_id=UUID(owner.id), question="Private pilot run", error="internal-only-marker")
+        db.add(private)
+        await db.flush()
+        private_id = str(private.id)
+        await db.commit()
+        return private_id
 
-asyncio.run(check())
+private_id = asyncio.run(check())
 with httpx.Client(base_url="http://127.0.0.1:8000/api/v1/") as client:
     account = dict(email="demo@example.org", password="test-only-password")
-    client.post("register", json=account).raise_for_status()
+    assert client.post("register", json={**account, "email": "outsider@example.org"}).status_code == 403
     tokens = client.post("login", data=dict(username=account["email"], password=account["password"])).raise_for_status().json()
     assert client.get("research").status_code == 401
     client.headers["Authorization"] = "Bearer " + tokens["refresh_token"]
@@ -47,6 +57,16 @@ with httpx.Client(base_url="http://127.0.0.1:8000/api/v1/") as client:
     tokens = client.post("refresh").raise_for_status().json()
     client.headers["Authorization"] = "Bearer " + tokens["access_token"]
     assert client.get("research").raise_for_status().json() == []
+    path = f"research/{private_id}"
+    for suffix in ("", "/stream", "/coverage-map", "/evidence-graph", "/contradictions", "/reproducibility-manifest"):
+        with client.stream("GET", path + suffix) as response:
+            assert response.status_code == 404, suffix
+    assert client.delete(path).status_code == 404
+    owner_tokens = client.post("login", data=dict(username="owner@example.org", password=account["password"])).raise_for_status().json()
+    client.headers["Authorization"] = "Bearer " + owner_tokens["access_token"]
+    detail = client.get(path).raise_for_status().json()
+    assert detail["question"] == "Private pilot run"
+    assert detail["error"] and "internal-only-marker" not in detail["error"]
 inspect = celery_app.control.inspect(timeout=6)
 assert any("app.workers.research_tasks.start_research_task" in jobs for jobs in (inspect.registered() or {}).values())
 assert any(q["name"] == "research" for queues in (inspect.active_queues() or {}).values() for q in queues)

@@ -19,34 +19,43 @@ const researchModes = [
   {
     id: 'quick' as ResearchMode,
     name: 'Quick Research',
-    description: 'Fast, focused research with fewer sources and concise reports (~2-3 min)',
+    description: 'Fast, focused research with fewer sources and concise reports',
     icon: Zap,
     color: 'border-blue-500 bg-blue-50 dark:bg-blue-900/20',
   },
   {
     id: 'standard' as ResearchMode,
     name: 'Standard Research',
-    description: 'Balanced depth and breadth with web and academic sources (~5-10 min)',
+    description: 'Balanced depth and breadth with web and academic sources',
     icon: BookOpen,
     color: 'border-green-500 bg-green-50 dark:bg-green-900/20',
   },
   {
     id: 'deep' as ResearchMode,
     name: 'Deep Research',
-    description: 'Comprehensive analysis with contradiction detection and detailed reports (~15-30 min)',
+    description: 'Comprehensive analysis with contradiction detection and detailed reports',
     icon: Brain,
     color: 'border-purple-500 bg-purple-50 dark:bg-purple-900/20',
   },
 ];
 
 const exampleQuestions = [
-  'What are the current capabilities and limitations of autonomous AI coding agents?',
-  'Compare RAG and long-context LLM architectures for knowledge-intensive tasks.',
-  'What are the major developments in solid-state battery research?',
-  'Compare leading open-source agent orchestration frameworks (LangGraph, AutoGen, CrewAI).',
-  'What are the economic effects of generative AI adoption on knowledge work?',
-  'Analyze the state of quantum computing research in 2024.',
-  'What are the main reliability problems in autonomous AI agents?',
+  {
+    title: 'Vendor comparison',
+    question: 'Compare GitHub Copilot and GitLab Duo for a 50-developer team. Use dated public pricing and documentation. Compare plan limits, data handling, and integration costs. Cite each figure, distinguish estimates from quotes, and list questions for procurement.',
+  },
+  {
+    title: 'Engineering pilot',
+    question: 'Should a software team pilot autonomous coding agents for Python bug fixes? Compare two published evaluations from the last 24 months. Cite the original studies, explain conflicting results, and propose measurable pilot criteria and stop conditions.',
+  },
+  {
+    title: 'Market assessment',
+    question: 'Assess demand for hosted developer tools among small Indian software companies over the last two years. Separate measured demand from proxies, cite the date and scope of each estimate, and identify assumptions to test in customer interviews.',
+  },
+  {
+    title: 'Build or buy',
+    question: 'Compare building a document search service with PostgreSQL and buying a hosted search service for one million public documents. State assumptions about traffic, pricing, staffing and migration. Cite public sources and identify what could change the recommendation.',
+  },
 ];
 
 export default function NewResearchPage() {
@@ -90,7 +99,7 @@ export default function NewResearchPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!question.trim()) return;
+    if (question.trim().length < 10 || question.length > 5000 || isSubmitting) return;
     if (!user) {
       toast({ title: 'Authentication required', description: 'Please sign in to start research', variant: 'destructive' });
       return;
@@ -132,7 +141,7 @@ export default function NewResearchPage() {
     <div className="container mx-auto py-8 px-4 max-w-3xl">
       <div className="mb-8">
         <h1 className="text-3xl font-bold tracking-tight">New Research</h1>
-        <p className="text-muted-foreground mt-1">Submit a research question and watch our agents work</p>
+        <p className="text-muted-foreground mt-1">Frame a decision, compare alternatives and check the evidence before acting.</p>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-6">
@@ -140,11 +149,13 @@ export default function NewResearchPage() {
         <Card>
           <CardHeader>
             <CardTitle>Research Question</CardTitle>
-            <CardDescription>Be specific. The more detail you provide, the better the research plan.</CardDescription>
+            <CardDescription>Use public information only. External search and AI providers may receive your question and research content. Omit credentials, personal data and confidential company details.</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="space-y-4">
               <Textarea
+                aria-label="Research question"
+                maxLength={5000}
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 placeholder="e.g., What are the current capabilities and limitations of autonomous AI coding agents?"
@@ -153,31 +164,31 @@ export default function NewResearchPage() {
                 disabled={isSubmitting}
               />
               <div className="text-sm text-muted-foreground">
-                Minimum 10 characters • Maximum 5000 characters
+                {question.length} / 5000 characters · Minimum 10 after trimming
               </div>
             </div>
           </CardContent>
         </Card>
 
-        {/* Example Questions */}
+        {/* Decision briefs */}
         <Card>
           <CardHeader>
-            <CardTitle>Example Questions</CardTitle>
-            <CardDescription>Click any example to use it as your starting point</CardDescription>
+            <CardTitle>Decision briefs</CardTitle>
+            <CardDescription>Choose a starting point, then edit the question above. Selecting a brief replaces your draft.</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="flex flex-wrap gap-2">
-              {exampleQuestions.map((q, i) => (
+              {exampleQuestions.map((q) => (
                 <Button
-                  key={i}
+                  key={q.title}
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => setQuestion(q)}
+                  onClick={() => setQuestion(q.question)}
                   className="text-left h-auto py-2 px-3 min-w-0 flex-1 basis-[200px]"
                   disabled={isSubmitting}
                 >
-                  {q}
+                  {q.title}
                 </Button>
               ))}
             </div>
@@ -217,7 +228,7 @@ export default function NewResearchPage() {
 
         {/* Submit */}
         <div className="flex justify-end pt-4 border-t">
-          <Button type="submit" size="lg" disabled={!question.trim() || question.length < 10 || isSubmitting} className="w-full sm:w-auto min-w-[200px]">
+          <Button type="submit" size="lg" disabled={question.trim().length < 10 || question.length > 5000 || isSubmitting} className="w-full sm:w-auto min-w-[200px]">
             {isSubmitting ? (
               <>
                 <svg className="mr-2 h-5 w-5 animate-spin" viewBox="0 0 24 24">

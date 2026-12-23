@@ -14,6 +14,7 @@ class Settings(BaseSettings):
 
     # Application
     ENVIRONMENT: str = "development"
+    ALLOW_SELF_REGISTRATION: bool | None = None
     LOG_LEVEL: str = "DEBUG"
     API_HOST: str = "0.0.0.0"
     API_PORT: int = 8000
@@ -78,6 +79,12 @@ class Settings(BaseSettings):
     @property
     def is_development(self) -> bool:
         return self.ENVIRONMENT.lower() == "development"
+
+    @property
+    def registration_open(self) -> bool:
+        if self.ALLOW_SELF_REGISTRATION is None:
+            return self.is_development
+        return self.ALLOW_SELF_REGISTRATION
 
     @property
     def is_production(self) -> bool:

@@ -110,6 +110,13 @@ async def get_current_active_user(
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)) -> UserResponse:
+    if not settings.registration_open:
+        raise HTTPException(status_code=403, detail="Contact your administrator for an account")
+    return await provision_user(user_data, db)
+
+
+async def provision_user(user_data: UserCreate, db: AsyncSession) -> UserResponse:
+    """Create an ordinary account after the caller has authorized enrollment."""
     result = await db.execute(select(User).where(User.email == user_data.email))
     if result.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Email already registered")
@@ -142,7 +149,7 @@ async def login(
 ) -> Token:
     result = await db.execute(select(User).where(User.email == form_data.username))
     user = result.scalar_one_or_none()
-    if not user or not verify_password(form_data.password, user.hashed_password):
+    if not user or not user.is_active or not verify_password(form_data.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
