@@ -117,8 +117,8 @@ class ApiClient {
     return response.data;
   }
 
-  async getResearch(runId: string) {
-    const response = await this.client.get(`/research/${runId}`);
+  async getResearch(runId: string, signal?: AbortSignal) {
+    const response = await this.client.get(`/research/${runId}`, { signal, timeout: 15000 });
     return response.data;
   }
 
