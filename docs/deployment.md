@@ -4,7 +4,7 @@ Use one Linux Docker Engine host with Compose v2, DNS pointing directly to the h
 
 ## Preflight
 
-Run `bash infrastructure/smoke.sh` from the repo root. This uses a disposable Compose project, validates Caddy, migrates an empty database, checks ORM inserts, registration, login, token separation, authenticated listing, worker registration and queues. It does not use a real model or test public TLS. Run CI and resolve any failures before release.
+Run `bash infrastructure/smoke.sh` from the repo root. This uses a disposable Compose project, validates Caddy, migrates an empty database, checks ORM inserts, closed registration, provisioning, cross-account isolation, login, token separation, authenticated listing, worker registration and queues. It does not use a real model or test public TLS. Run CI and resolve any failures before release.
 
 For an existing installation, back up PostgreSQL and Redis first. Migration 0002 expects the original Alembic 0001 schema. Inspect databases created by create_all separately. Never stamp a mismatched database. Existing tokens require a fresh login.
 
@@ -31,7 +31,7 @@ stack up -d --build --wait --wait-timeout 300
 stack ps
 ```
 
-Use a single API instance for startup migrations. Rebuild the web image after a hostname change. From the allowed network, open https://YOUR_DOMAIN/api/v1/readiness and expect ready. Verify access is denied from an unrelated IP. Visit /register then /research/new. Submit one Quick run asking “What does SWE-bench Verified measure about autonomous coding agents, and what is one limitation?” Confirm progress, reload, check a report and manually open its citations. Verify evidence and coverage against the same run. Treat missing data, unsupported citations or a failed run as release blockers. Keep the IP restriction in place pending abuse controls and public signup limits.
+Use a single API instance for startup migrations. Rebuild the web image after a hostname change. From the allowed network, open https://YOUR_DOMAIN/api/v1/readiness and expect ready. Verify access is denied from an unrelated IP. Self-registration is closed by default. From a trusted terminal run `stack exec api python -m app.provision` once per authorized analyst and enter credentials interactively. Confirm public signup is denied. Visit /login then /research/new. Submit one Quick run asking “What does SWE-bench Verified measure about autonomous coding agents, and what is one limitation?” Confirm progress, reload, check a report and manually open its citations. Verify evidence and coverage against the same run. Treat missing data, unsupported citations or a failed run as release blockers. Keep the IP restriction in place pending abuse controls and public signup limits.
 
 ## Recovery
 

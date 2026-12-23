@@ -265,7 +265,7 @@ async def get_research(
         completed_at=run.completed_at,
         report=run.source_metadata.get("report"),
         evaluation=run.source_metadata.get("evaluation"),
-        error=run.error,
+        error="Research could not finish. Share the run ID with support." if run.error else None,
     )
 
 

@@ -1,6 +1,7 @@
 name: researchagent-prod
 x-runtime: &runtime
   ENVIRONMENT: production
+  ALLOW_SELF_REGISTRATION: "${ALLOW_SELF_REGISTRATION:-false}"
   LOG_LEVEL: INFO
   SECRET_KEY: ${SECRET_KEY:?Generate a unique secret}
   DATABASE_URL: postgresql+asyncpg://research:${POSTGRES_PASSWORD:?Use a random hex password}@postgres:5432/research

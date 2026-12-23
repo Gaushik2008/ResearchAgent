@@ -1,5 +1,6 @@
 'use client';
 
+import { isAxiosError } from 'axios';
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, usePathname } from 'next/navigation';
@@ -22,7 +23,11 @@ export default function AccountPage() {
       const authenticate = signup ? register : login;
       await authenticate(String(data.get('email')), String(data.get('password')));
       router.replace('/research/new');
-    } catch {
+    } catch (cause) {
+      if (signup && isAxiosError(cause) && cause.response?.status === 403) {
+        setError("Self-registration is closed. Ask your administrator for an account.");
+        return;
+      }
       setError(signup ? 'Could not register. Try signing in if you already have an account.' : 'Sign-in failed. Check your email and password.');
     } finally {
       setBusy(false);
