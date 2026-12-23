@@ -79,20 +79,24 @@ function Report({ data }: { data: Record<string, unknown> }) {
 
 export default function ResearchDetailPage() {
   const params = useParams();
-  const router = useRouter();
   const runId = params.id as string;
+  return <ResearchDetail key={runId} runId={runId} />;
+}
+
+function ResearchDetail({ runId }: { runId: string }) {
+  const router = useRouter();
 
   const [run, setRun] = useState<ResearchRun | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState("report");
   const [attempt, setAttempt] = useState(0);
-  const retry = () => setAttempt(value => value + 1);
+  const retry = () => {
+    setLoading(true);
+    setAttempt(value => value + 1);
+  };
 
   useEffect(() => {
-    setLoading(true);
-    setRun(null);
-    setError(null);
     return watchRun<ResearchRun>(
       signal => api.getResearch(runId, signal),
       (snapshot, message) => {
